@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: tenant-environments
+  namespace: argocd
+spec:
+  generators:
+    - git:
+        repoURL: https://github.com/includewasim/self-service-infra-platform.git
+        revision: main
+        directories:
+          - path: gitops-manifests/*
+  template:
+    metadata:
+      name: 'tenant-{{path.basename}}'
+      namespace: argocd
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/includewasim/self-service-infra-platform.git
+        targetRevision: main
+        path: '{{path}}'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{path.basename}}'
+      syncPolicy: {}

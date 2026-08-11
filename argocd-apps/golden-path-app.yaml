@@ -1,0 +1,15 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: golden-path
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/includewasim/self-service-infra-platform.git
+    targetRevision: main
+    path: gitops-manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: team-alpha
+  syncPolicy: {}
