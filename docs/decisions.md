@@ -1,0 +1,117 @@
+# Architecture Decisions
+
+This document explains *why* things were built the way they were — the alternative considered, the tradeoff made, and (where relevant) what actually happened when the decision was tested against reality. It's written to be read on its own, without needing to read the code first.
+
+---
+
+## 1. Plain Terraform, not Crossplane
+
+**Decision:** Provisioning uses Terraform's `kubernetes` provider directly, applied by a Backstage-triggered action. No Crossplane.
+
+**Context:** The original architecture plan named Crossplane + Terraform as the provisioning layer. That changed during the build.
+
+**Why:** The build's first real milestone — the "golden path by hand" phase — existed specifically to teach what's happening underneath every later layer of automation, before any of it exists. Terraform's `plan`/`apply` workflow against the plain Kubernetes API gives a direct, inspectable mapping: one Terraform resource block, one Kubernetes object, no intermediate abstraction. Crossplane is a legitimate and more powerful tool for provisioning *cloud* resources (real AWS RDS, IAM, etc.) via Kubernetes-native CRDs — but introducing it here would have meant learning Crossplane's own control-plane model at the same time as learning the underlying Kubernetes RBAC model, which works against the explicit "explain before generate, understand before automate" goal this project was built around.
+
+**Tradeoff accepted:** If this platform later needs to provision *real* AWS infrastructure (not just in-cluster Kubernetes objects), Crossplane becomes the stronger case again — its CRD model is specifically built for that. This is an honest scope boundary, not an oversight: the project stayed local/zero-cost by design, so the case for Crossplane's cloud-provisioning strength never actually arose.
+
+---
+
+## 2. Terraform provisions, then hands ownership to ArgoCD via a label
+
+**Decision:** Terraform creates a resource once. From that point forward, ArgoCD — not Terraform — is the tool that reconciles the live cluster to match Git. The handoff is marked by a single label: `platform.io/managed-by: terraform` → `argocd`.
+
+**Alternative considered:** Let Terraform keep managing the resources permanently, with ArgoCD layered on top.
+
+**Why this lost:** Two tools both claiming ownership of the same live objects is a real, observed failure mode — not a hypothetical one. It surfaced directly during this build: re-running `kubectl apply` with a different apply mechanism (`--server-side` vs. client-side) on the *same* objects produced explicit field-ownership conflicts from Kubernetes itself (`Apply failed with 1 conflict: conflict with "kubectl-client-side-apply"`). That's the same category of problem, one layer down, as two orchestration tools disagreeing about who's in charge. GitOps's core promise — "what's in Git is what's running, no exceptions" — breaks the moment a second system can silently overwrite what Git declares.
+
+**How it's proven, not just claimed:** After the handoff, `kubectl auth can-i list secrets ...` was re-run against the same ServiceAccount and still correctly returned `no` — confirming that changing *who manages* an object didn't quietly weaken *what it enforces*.
+
+---
+
+## 3. ArgoCD (GitOps), not manual `kubectl apply`
+
+**Decision:** All cluster state, after initial provisioning, is delivered via ArgoCD watching a Git repo.
+
+**Why:** `kubectl apply` is imperative — there's no plan, no diff, no record of *intended* state independent of *current* state. Git-as-source-of-truth means any drift (someone changing something by hand, a partial apply, a rollback) is detectable and self-correcting, because ArgoCD continuously reconciles toward what Git says should exist rather than what happened to get applied at some point in the past.
+
+**Real friction hit and resolved:** ArgoCD's official install manifest exceeds Kubernetes' 256KB annotation limit for the `ApplicationSet` CRD when applied with the default client-side `kubectl apply` — a genuinely undocumented-feeling failure mode (`metadata.annotations: Too long`) that silently drops one CRD while the rest of the install appears to succeed. Fixed by using `--server-side`, which tracks field ownership without stuffing the whole prior config into an annotation. Worth knowing before hitting it cold in a real deployment.
+
+---
+
+## 4. `ApplicationSet`, not one hand-written `Application` per tenant
+
+**Decision:** A single `ApplicationSet` with a Git-directory generator auto-creates one ArgoCD `Application` per tenant folder under `gitops-manifests/`.
+
+**Alternative considered:** Manually write and commit a new `Application` YAML every time a tenant is provisioned.
+
+**Why this lost:** That would reintroduce a manual step at the exact last mile of a platform whose entire premise is removing manual steps. A self-service form that still requires someone to hand-author ArgoCD config isn't actually self-service.
+
+**Real bug hit along the way:** The original Phase 3 tenant (`team-alpha`) had its manifests sitting flat inside `gitops-manifests/`, not inside a per-tenant subfolder — an inconsistency between how the first tenant and later, template-generated tenants were structured. The `ApplicationSet`'s Git generator (`gitops-manifests/*`) matches *subdirectories* by design, so `team-alpha` was structurally invisible to it until manually migrated into `gitops-manifests/team-alpha/`. This was a genuine oversight, not a deliberate design choice — worth naming honestly, since spotting and fixing it (via controller log inspection, not guesswork) is itself a demonstration of debugging discipline.
+
+---
+
+## 5. Two purpose-built Backstage actions, not one generic "run shell" action
+
+**Decision:** `terraform:plan-review`, `terraform:apply`, and `terraform:export-manifests` are each narrowly scoped custom scaffolder actions with typed inputs. No generic "execute arbitrary command" action exists anywhere in the platform.
+
+**Why:** Backstage's built-in action set deliberately excludes free-form shell execution — letting a self-service form template run arbitrary commands would undermine every other guardrail in the system; a malicious or malformed template could do anything the Backstage backend process can do. Purpose-built actions with typed, validated inputs (`workingDirectory`, `tenantName`) keep the blast radius of "what a template can cause to happen" bounded and auditable.
+
+---
+
+## 6. Plan is saved to a file, then applied — never re-planned
+
+**Decision:** `terraform:plan-review` runs `terraform plan -out=tfplan`, reviews *that specific plan file*, and `terraform:apply` later runs `terraform apply tfplan` — consuming the exact same file, not generating a fresh plan.
+
+**Why:** This closes a real time-of-check-to-time-of-use (TOCTOU) gap. If the review step and the apply step each ran their own independent `terraform plan`, there's a window — however small — where cluster state could shift between the two, meaning what got *reviewed* and what got *applied* are not provably the same thing. Saving the plan to disk and consuming that exact artifact makes the guarantee mechanical rather than probabilistic: the AI guardrail's approval is an approval of the literal bytes that get applied, full stop.
+
+---
+
+## 7. The AI guardrail blocks, it doesn't just log
+
+**Decision:** When the plan review returns `risk_level: "high"`, the pipeline throws and halts. `terraform:apply` never runs. Every downstream step (export, publish) is skipped.
+
+**Alternative considered:** Log the finding, let apply proceed anyway (an "advisory" mode).
+
+**Why this lost:** An advisory-only guardrail is a report generator, not a guardrail — it's indistinguishable from not having one, from the point of view of what actually reaches the cluster. This project's stated design principle throughout — "the safe way to provision something is the *only* way, not a rule someone has to remember to follow" — only holds if the guardrail has real veto power, not just a voice.
+
+**Verified, not assumed:** A deliberately crafted risky plan (write access to `secrets`) was submitted through the real pipeline. The guardrail correctly identified it (`"Role grants write verbs on secret resources, over-permissioning"`), the pipeline halted at the review step, and a follow-up check confirmed the corresponding Kubernetes namespace was never created. The block path is empirically proven, not just theoretically present.
+
+**Provider choice — Groq, not a paid API:** The original plan called for the Claude API specifically. That would have introduced a real, small, per-call cost, which conflicted with this project's explicit zero-cost constraint. Groq's OpenAI-compatible API (used with the standard `openai` SDK, pointed at a different base URL) offers a genuinely free tier with no card required, at the cost of using an open-weight model (`openai/gpt-oss-20b`) rather than a frontier closed model. For a structured, narrowly-scoped classification task like "does this Terraform plan violate least-privilege" — with the exact risk categories spelled out in the prompt — this tradeoff held up in practice: the model's assessments were specific and technically accurate in every test run, not vague or hedging.
+
+---
+
+## 8. RBAC permissions are a fixed checkbox menu, not free text
+
+**Decision:** The self-service form's "which resources can this ServiceAccount read" field is a `type: array` with a hardcoded `enum` (`pods`, `configmaps`, `services`, `deployments`) rendered as checkboxes. There is no way to type in `secrets`, because there is no text field.
+
+**Alternative considered:** A free-text or open list, validated after submission.
+
+**Why this lost:** Post-submission validation is a *rule someone has to remember to enforce correctly, every time* — exactly the failure mode this whole platform exists to eliminate. A constrained enum is a guardrail enforced by the type system and the UI itself, before the request is even a valid submission. This is the same principle as the Role's fixed verb list (`get`, `list`, `watch`) — not exposed as a form choice at all, because some guardrails shouldn't be configurable by the requester in the first place.
+
+---
+
+## 9. Manual ArgoCD sync policy, not automated
+
+**Decision:** Every `Application` and the `ApplicationSet`'s generated Applications use `syncPolicy: {}` — empty, meaning sync only happens when a human clicks "Sync," never automatically on Git changes.
+
+**Why:** Given `terraform:apply` already runs with `-auto-approve` (no human types "yes" before infrastructure changes happen), keeping the *delivery* side manual preserves at least one human checkpoint in the overall pipeline. This is a deliberate, conservative choice for a project still being built and tested — a production version of this platform, once trust in the pipeline is well-established, might reasonably flip this to automated sync. Documented here as a live tradeoff, not a permanent stance.
+
+---
+
+## 10. Pull-request-gated publish, not a direct push to `main`
+
+**Decision:** The scaffolder's final step uses `publish:github:pull-request`, not `publish:github` (which would create commits directly on the default branch).
+
+**Why:** This is the one deliberate manual checkpoint placed at the exact point where full automation (`-auto-approve`'d Terraform) had already removed one. Opening a PR — with the AI guardrail's actual risk assessment embedded in the PR description — means a human reviewer sees *why* a change was judged safe, not just a green checkmark, before it becomes part of the GitOps source of truth ArgoCD acts on.
+
+---
+
+## What would change for a real production version of this
+
+Being direct about the boundary between "portfolio demonstration" and "production-ready," since that's a fair question to be asked directly:
+
+- **Multi-cluster / real cloud targets.** Everything here targets a single local `kind` cluster. Crossplane's case for provisioning real AWS resources (see decision #1) becomes strong again the moment this needs to manage actual cloud infrastructure.
+- **Secrets management.** No secrets are provisioned by this platform at all currently — a real version would need a proper secrets backend (e.g., External Secrets Operator, Vault) rather than "secrets access is simply never offered."
+- **AI guardrail model choice.** Groq's free tier was the right call for a zero-cost portfolio project. A production deployment handling real infrastructure risk would reasonably weigh a frontier model's stronger reasoning against the real (if modest) per-call cost.
+- **Automated ArgoCD sync**, once the pipeline has a track record — see decision #9.
+- **A second self-service template** ("New database," per the original v1 scope) was not built in this iteration — the effort went into building one template with genuine depth (three-stage pipeline, AI review, verified block path) rather than two templates with shallower guardrails each. A real platform would need to decide whether that same depth of guardrail-by-construction gets replicated per template, or refactored into shared, reusable steps.
