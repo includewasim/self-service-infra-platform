@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  labels:
+    platform.io/kind: database
+    platform.io/managed-by: argocd
+    platform.io/tenant: db-test-1
+  name: db-test-1
+spec:
+  finalizers:
+    - kubernetes
