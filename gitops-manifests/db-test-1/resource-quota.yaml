@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: db-test-1-quota
+  namespace: db-test-1
+spec:
+  hard:
+    limits.cpu: 500m
+    limits.memory: 1Gi
+    pods: '3'
+    requests.cpu: 250m
+    requests.memory: 512Mi

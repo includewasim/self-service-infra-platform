@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: db-test-1-postgres
+  namespace: db-test-1
+spec:
+  clusterIP: 10.96.134.183
+  clusterIPs:
+    - 10.96.134.183
+  internalTrafficPolicy: Cluster
+  ipFamilies:
+    - IPv4
+  ipFamilyPolicy: SingleStack
+  ports:
+    - port: 5432
+      protocol: TCP
+      targetPort: 5432
+  selector:
+    app: db-test-1-postgres
+  sessionAffinity: None
+  type: ClusterIP
