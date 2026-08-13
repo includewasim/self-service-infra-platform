@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-test-4-quota
+  namespace: tenant-test-4
+spec:
+  hard:
+    limits.cpu: '2'
+    limits.memory: 2Gi
+    pods: '10'
+    requests.cpu: '1'
+    requests.memory: 1Gi
