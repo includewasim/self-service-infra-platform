@@ -24,7 +24,7 @@ This document explains *why* things were built the way they were — the alterna
 
 **Why this lost:** Two tools both claiming ownership of the same live objects is a real, observed failure mode — not a hypothetical one. It surfaced directly during this build: re-running `kubectl apply` with a different apply mechanism (`--server-side` vs. client-side) on the *same* objects produced explicit field-ownership conflicts from Kubernetes itself (`Apply failed with 1 conflict: conflict with "kubectl-client-side-apply"`). That's the same category of problem, one layer down, as two orchestration tools disagreeing about who's in charge. GitOps's core promise — "what's in Git is what's running, no exceptions" — breaks the moment a second system can silently overwrite what Git declares.
 
-**How it's proven, not just claimed:** After the handoff, `kubectl auth can-i list secrets ...` was re-run against the same ServiceAccount and still correctly returned `no` — confirming that changing *who manages* an object didn't quietly weaken *what it enforces*.
+**How it's proven, not just claimed:** After the handoff, `kubectl auth can-i list secrets ...` was re-run against the same ServiceAccount and still correctly returned `no` — confirming that changing *who manages* an object didn't quietly weaken *what it enforces*. This was re-confirmed again on the database tenant after its own ownership handoff — the live Postgres instance stayed healthy and queryable across the sync.
 
 ---
 
@@ -48,13 +48,17 @@ This document explains *why* things were built the way they were — the alterna
 
 **Real bug hit along the way:** The original Phase 3 tenant (`team-alpha`) had its manifests sitting flat inside `gitops-manifests/`, not inside a per-tenant subfolder — an inconsistency between how the first tenant and later, template-generated tenants were structured. The `ApplicationSet`'s Git generator (`gitops-manifests/*`) matches *subdirectories* by design, so `team-alpha` was structurally invisible to it until manually migrated into `gitops-manifests/team-alpha/`. This was a genuine oversight, not a deliberate design choice — worth naming honestly, since spotting and fixing it (via controller log inspection, not guesswork) is itself a demonstration of debugging discipline.
 
+**Proven generic, not just working for one template:** When the second template (database) shipped, its tenants (`db-test-1`) were picked up by the *exact same* `ApplicationSet` with zero changes — confirming the delivery mechanism was genuinely template-agnostic, not something that happened to work for one resource shape.
+
 ---
 
-## 5. Two purpose-built Backstage actions, not one generic "run shell" action
+## 5. Two purpose-built Backstage actions per concern, not one generic "run shell" action
 
-**Decision:** `terraform:plan-review`, `terraform:apply`, and `terraform:export-manifests` are each narrowly scoped custom scaffolder actions with typed inputs. No generic "execute arbitrary command" action exists anywhere in the platform.
+**Decision:** `terraform:plan-review`, `terraform:apply`, `terraform:export-manifests`, and `database:export-manifests` are each narrowly scoped custom scaffolder actions with typed inputs. No generic "execute arbitrary command" action exists anywhere in the platform.
 
-**Why:** Backstage's built-in action set deliberately excludes free-form shell execution — letting a self-service form template run arbitrary commands would undermine every other guardrail in the system; a malicious or malformed template could do anything the Backstage backend process can do. Purpose-built actions with typed, validated inputs (`workingDirectory`, `tenantName`) keep the blast radius of "what a template can cause to happen" bounded and auditable.
+**Why:** Backstage's built-in action set deliberately excludes free-form shell execution — letting a self-service form template run arbitrary commands would undermine every other guardrail in the system; a malicious or malformed template could do anything the Backstage backend process can do. Purpose-built actions with typed, validated inputs (`workingDirectory`, `tenantName`, `dbName`) keep the blast radius of "what a template can cause to happen" bounded and auditable.
+
+**Decision refined when the second template shipped:** `terraform:plan-review` and `terraform:apply` turned out to already be fully generic — neither one has any hardcoded knowledge of *what kind* of resources it's reviewing or applying. Rather than write duplicate versions for the database template (which would have been identical code under a different name), both templates share those two actions unchanged. Only `export-manifests` genuinely needed template-specific logic, since the two templates produce structurally different resource sets — so a new `database:export-manifests` action was written for that one concern. This is the correct amount of reuse: shared where the logic is truly identical, separate where the logic is truly different.
 
 ---
 
@@ -74,15 +78,17 @@ This document explains *why* things were built the way they were — the alterna
 
 **Why this lost:** An advisory-only guardrail is a report generator, not a guardrail — it's indistinguishable from not having one, from the point of view of what actually reaches the cluster. This project's stated design principle throughout — "the safe way to provision something is the *only* way, not a rule someone has to remember to follow" — only holds if the guardrail has real veto power, not just a voice.
 
-**Verified, not assumed:** A deliberately crafted risky plan (write access to `secrets`) was submitted through the real pipeline. The guardrail correctly identified it (`"Role grants write verbs on secret resources, over-permissioning"`), the pipeline halted at the review step, and a follow-up check confirmed the corresponding Kubernetes namespace was never created. The block path is empirically proven, not just theoretically present.
+**Verified, not assumed — twice, on two different template types:**
+- A deliberately crafted risky *microservice* plan (write access to `secrets`) was submitted through the real pipeline. The guardrail correctly identified it and the pipeline halted before the corresponding namespace was ever created.
+- The *database* template's first real run was itself unintentionally a second block-path test: the guardrail correctly flagged a genuine issue (the StatefulSet's default ServiceAccount token mount, an unnecessary privilege for a workload with no need to call the Kubernetes API) — but also raised a false positive (flagging the database's own credentials Secret as risky, based on a prompt written entirely around the microservice template's threat model). Both were fixed — one in Terraform, one in the shared prompt — and the next run passed cleanly with the real issue resolved and the false positive gone. See decision #12.
 
-**Provider choice — Groq, not a paid API:** The original plan called for the Claude API specifically. That would have introduced a real, small, per-call cost, which conflicted with this project's explicit zero-cost constraint. Groq's OpenAI-compatible API (used with the standard `openai` SDK, pointed at a different base URL) offers a genuinely free tier with no card required, at the cost of using an open-weight model (`openai/gpt-oss-20b`) rather than a frontier closed model. For a structured, narrowly-scoped classification task like "does this Terraform plan violate least-privilege" — with the exact risk categories spelled out in the prompt — this tradeoff held up in practice: the model's assessments were specific and technically accurate in every test run, not vague or hedging.
+**Provider choice — Groq, not a paid API:** The original plan called for the Claude API specifically. That would have introduced a real, small, per-call cost, which conflicted with this project's explicit zero-cost constraint. Groq's OpenAI-compatible API (used with the standard `openai` SDK, pointed at a different base URL) offers a genuinely free tier with no card required, at the cost of using an open-weight model (`openai/gpt-oss-20b`) rather than a frontier closed model. For a structured, narrowly-scoped classification task like "does this Terraform plan violate least-privilege," this tradeoff held up in practice — the model correctly distinguished a real privilege-escalation risk from a benign pattern once the prompt was refined to describe both.
 
 ---
 
 ## 8. RBAC permissions are a fixed checkbox menu, not free text
 
-**Decision:** The self-service form's "which resources can this ServiceAccount read" field is a `type: array` with a hardcoded `enum` (`pods`, `configmaps`, `services`, `deployments`) rendered as checkboxes. There is no way to type in `secrets`, because there is no text field.
+**Decision:** The microservice form's "which resources can this ServiceAccount read" field is a `type: array` with a hardcoded `enum` (`pods`, `configmaps`, `services`, `deployments`) rendered as checkboxes. There is no way to type in `secrets`, because there is no text field.
 
 **Alternative considered:** A free-text or open list, validated after submission.
 
@@ -106,12 +112,35 @@ This document explains *why* things were built the way they were — the alterna
 
 ---
 
+## 11. A workload's own credentials Secret is deliberately excluded from GitOps export — but nothing else is
+
+**Decision:** `database:export-manifests` exports the `Namespace`, `ResourceQuota`, `StatefulSet`, and `Service` for a database tenant — but never the `Secret` holding its Postgres credentials. The Secret is created once by Terraform and lives only in the cluster.
+
+**Why:** A Kubernetes `Secret`'s value is base64-*encoded*, not encrypted — trivially reversible by anyone with read access to the manifest. This platform's GitOps repo is public. Exporting a live database password into a public GitHub repository, even inside a "clean" YAML file, would mean permanently leaking real credential material into git history — a much worse outcome than the inconvenience of managing that one resource type out-of-band.
+
+**How the omission stays honest, not silent:** The PR description for a database request explicitly states the Secret is intentionally absent and why — a reviewer seeing 4 files instead of the "expected" 5 should read that as deliberate, not as a failure partway through the pipeline. A guardrail that quietly does less than expected, with no explanation, erodes trust in every other guardrail around it.
+
+**Scope boundary, stated honestly:** This is a workable pattern for a single-cluster demo, but it isn't a real secrets-management story — a production version of this platform would need a proper secrets backend (External Secrets Operator, Vault, or similar) rather than "the platform's own Terraform state is the only record of what the password is."
+
+---
+
+## 12. One shared AI-review prompt across template types, refined after a real false positive
+
+**Decision:** Both templates use the same `terraform:plan-review` action and the same underlying prompt — but the prompt was rewritten, after real testing exposed a gap, to explicitly describe the legitimate resource shapes of *both* template types rather than assuming every plan looks like the microservice template's.
+
+**What happened:** The database template's first real end-to-end run was correctly blocked — but for the wrong combination of reasons. The guardrail correctly caught a real issue (an unnecessary default ServiceAccount token mount on the Postgres pod) but also incorrectly flagged the database's own credentials Secret as a violation, because the original prompt's only frame of reference was "a Role reading secrets is bad" — a rule written for a threat model the database template doesn't share.
+
+**Why fix the prompt instead of writing a second one:** The alternative — a separate prompt per template type — would have meant maintaining two overlapping definitions of "risky," with the two drifting apart over time as either was tweaked in isolation. A single prompt that explicitly names the legitimate shape of *each* template type keeps the guardrail's judgment consistent and centrally auditable, at the cost of that prompt needing to grow slightly as new template types are added. Chosen deliberately as the more maintainable path, verified by re-running the exact same test after the fix and confirming both the false positive disappeared and the real issue (once fixed in Terraform) no longer triggered.
+
+---
+
 ## What would change for a real production version of this
 
 Being direct about the boundary between "portfolio demonstration" and "production-ready," since that's a fair question to be asked directly:
 
 - **Multi-cluster / real cloud targets.** Everything here targets a single local `kind` cluster. Crossplane's case for provisioning real AWS resources (see decision #1) becomes strong again the moment this needs to manage actual cloud infrastructure.
-- **Secrets management.** No secrets are provisioned by this platform at all currently — a real version would need a proper secrets backend (e.g., External Secrets Operator, Vault) rather than "secrets access is simply never offered."
+- **Real secrets management.** See decision #11 — the current "exclude it from Git, trust Terraform state" approach is a workable demo pattern, not a production secrets story.
 - **AI guardrail model choice.** Groq's free tier was the right call for a zero-cost portfolio project. A production deployment handling real infrastructure risk would reasonably weigh a frontier model's stronger reasoning against the real (if modest) per-call cost.
 - **Automated ArgoCD sync**, once the pipeline has a track record — see decision #9.
-- **A second self-service template** ("New database," per the original v1 scope) was not built in this iteration — the effort went into building one template with genuine depth (three-stage pipeline, AI review, verified block path) rather than two templates with shallower guardrails each. A real platform would need to decide whether that same depth of guardrail-by-construction gets replicated per template, or refactored into shared, reusable steps.
+- **Real backup/restore for the database template.** The current version has no backup mechanism at all; a `CronJob`-based `pg_dump` pattern was scoped out of v1 as an explicit, documented follow-up rather than left as a silent gap.
+- **Encryption at rest for database storage.** `kind`'s default local storage provisioner doesn't support it — a real deployment on a cloud-backed storage class would need to verify and likely explicitly configure this, not assume it's on by default.
