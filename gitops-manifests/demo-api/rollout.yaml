@@ -46,6 +46,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: demo-api
+        app.kubernetes.io/version: "7.1.0"
     spec:
       automountServiceAccountToken: false
       securityContext:
