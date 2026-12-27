@@ -140,6 +140,8 @@ This document explains *why* things were built the way they were — the alterna
 
 **Why the exception to #9:** #9 exists because tenant changes come from a self-service form, and `terraform:apply` already runs without a human typing "yes". Monitoring changes don't come from a form. They come from a reviewed pull request to this repo, so the merge is already the human checkpoint. Monitoring also has to fix itself: if someone deletes or edits Prometheus by hand, the thing that would have told you about it is gone. `selfHeal` puts it back.
 
+**How it's proven, not just claimed:** on the first run Grafana was OOM-killed at its 256Mi limit (it peaked at ~253Mi). The fix was a one-line values change pushed to Git; ArgoCD rolled it out within about 20 seconds with no manual step. Then the Grafana Deployment was deleted by hand with `kubectl delete`, and ArgoCD recreated it 5 seconds later.
+
 **Values live in Git, the chart lives upstream:** the Application uses two sources, the upstream Helm chart and this repo's `platform/monitoring/values.yaml` (`$values` ref). That avoids vendoring 6,500 lines of rendered chart while keeping every setting reviewed in Git. CI renders the chart with those values, at the version read from the Application itself, so a bad value fails the pull request instead of the sync.
 
 **Tuned for kind, and says so:** kind runs etcd, the scheduler, the controller manager and kube-proxy bound to localhost inside the node container, so Prometheus can't reach them. Their scrapes and alert rules are disabled instead of leaving alerts that fire forever, because an alert that is always firing teaches people to ignore alerts. A real cluster would turn them back on.
