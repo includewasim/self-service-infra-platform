@@ -1,5 +1,7 @@
 # Self-Service Infrastructure Platform
 
+[![CI](https://github.com/includewasim/self-service-infra-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/includewasim/self-service-infra-platform/actions/workflows/ci.yml)
+
 **A self-service infrastructure catalog that provisions Kubernetes environments through Terraform, delivers them via GitOps, and has an AI guardrail that can actually *block* a risky change before it's ever applied — not just log it.**
 
 Built as a hands-on demonstration of platform engineering fundamentals: least-privilege enforced by construction, GitOps as the true source of truth, and a real extension of a real developer portal (Backstage) rather than a toy demo.

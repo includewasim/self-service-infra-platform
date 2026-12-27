@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    name: terraform fmt + validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Format check
+        run: terraform fmt -check -diff terraform-golden-path
+      - name: Validate golden path
+        run: |
+          terraform -chdir=terraform-golden-path init -backend=false -input=false
+          terraform -chdir=terraform-golden-path validate
+
+  manifests:
+    name: validate Kubernetes manifests
+    runs-on: ubuntu-latest
+    env:
+      KUBECONFORM_VERSION: v0.6.7
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kubeconform
+        run: |
+          curl -sSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar xz -C /usr/local/bin kubeconform
+      - name: Tenant manifests (strict schema check)
+        run: kubeconform -strict -summary gitops-manifests/
+      - name: Argo CD manifests (CRD schemas from the datree catalog)
+        run: |
+          kubeconform -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            argocd-apps/
+
+  guardrails:
+    name: tenant guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every tenant has a ResourceQuota and no cluster-wide RBAC
+        run: |
+          status=0
+          for dir in gitops-manifests/*/; do
+            tenant=$(basename "$dir")
+            if ! grep -rqE '^kind:[[:space:]]*ResourceQuota' "$dir"; then
+              echo "::error::$tenant has no ResourceQuota"
+              status=1
+            fi
+            if grep -rqE '^kind:[[:space:]]*(ClusterRole|ClusterRoleBinding)' "$dir"; then
+              echo "::error::$tenant defines cluster-wide RBAC; tenants must stay namespace-scoped"
+              status=1
+            fi
+            echo "$tenant: checked"
+          done
+          exit $status
