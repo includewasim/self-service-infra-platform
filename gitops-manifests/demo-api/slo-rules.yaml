@@ -81,9 +81,11 @@ spec:
           labels: {service: demo-api, slo: latency}
           expr: vector(0.01)
 
-    # Long windows change slowly and cost more to compute, so they are evaluated less often.
+    # Long windows change slowly and cost more to compute, so they are evaluated less often,
+    # but well inside Prometheus's 5-minute lookback. At a 5m interval the series dropped out of
+    # instant queries (found in the 2026-12-27 incident drill: the budget panel went blank).
     - name: demo-api-slo-sli-slow
-      interval: 5m
+      interval: 2m
       rules:
         - record: slo:sli_error:ratio_rate1d
           labels: {service: demo-api, slo: availability}
@@ -117,7 +119,7 @@ spec:
             / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[28d]))
 
     - name: demo-api-slo-budget
-      interval: 5m
+      interval: 2m
       rules:
         # 1 = whole budget left, 0 = spent, negative = SLO broken for the 28-day window.
         - record: slo:error_budget_remaining:ratio
