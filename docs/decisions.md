@@ -190,6 +190,22 @@ This document explains *why* things were built the way they were — the alterna
 
 ---
 
+## 18. Canary releases with automatic abort (Argo Rollouts), not more alerts
+
+**Decision:** demo-api is a `Rollout`, not a `Deployment`. Each new version gets one pod in five (20% of traffic), an `AnalysisTemplate` asks Prometheus for that pod's share of non-2xx/3xx responses, and anything at or above 5% aborts the release. Then 60%, the same check, then 100%. The Argo Rollouts controller is a platform component delivered by ArgoCD with auto-sync, like monitoring (decision #13).
+
+**Why:** the 2026-12-27 drill showed the alerting worked, and that it was still too slow for a bad release: 5½ minutes to page, about 494 failed requests, a human needed to stop it. A tighter alert would only page sooner. A canary stops the damage itself and limits it to the canary's share of traffic. Re-running the same drill against the canary: aborted 72 seconds after the deploy, about 13 failed requests, no page. A harmless release passed both checks and reached 100% in about 4 minutes, so the check doesn't block good changes.
+
+**Why this check:** it compares only the canary's pods (Prometheus keeps the `rollouts-pod-template-hash` pod label), and it counts 4xx too, unlike the availability SLI: the drill's bad release returned 400s and 409s. On this service real traffic only hits valid paths, so a new version raising 4xx is the new version's fault. No traffic also fails the check, because a canary that served nothing proved nothing.
+
+**What it cost:**
+- Traffic splits by pod count, because there is no service mesh or ingress to split by percentage. That needs 5 replicas for a clean 20%, and steps can only move in fifths.
+- A release now takes about 4 minutes instead of seconds.
+- An abort protects users but leaves Git declaring the bad version, so ArgoCD shows the app Degraded until someone reverts the commit. That's deliberate: Git stays the source of truth, and a Degraded app is a visible to-do.
+- Moving from a Deployment needed one sync with pruning (`PRUNE=true scripts/argocd-sync.sh`), done in two steps so the Service never lost its endpoints.
+
+---
+
 ## What would change for a real production version of this
 
 Being direct about the boundary between "portfolio demonstration" and "production-ready," since that's a fair question to be asked directly:

@@ -30,6 +30,7 @@ Burn rate = how fast the error budget is being spent. At a burn rate of 1 the bu
 | `DemoApiErrorBudgetBurnFast` | page | burn rate > 14.4 over 1h **and** 5m, or > 6 over 6h **and** 30m | 2% (1h rule) or 5% (6h rule) |
 | `DemoApiErrorBudgetBurnSlow` | ticket | burn rate > 3 over 1d **and** 2h, or > 1 over 3d **and** 6h | 10% (1d rule) or 10% (3d rule) |
 | `DemoApiNoTraffic` | ticket | no valid requests for 10 minutes | n/a: the SLO alerts can't see anything without traffic |
+| `DemoApiClientErrorSpike` | ticket | more than 5% of requests get a 4xx, for 10 minutes | n/a: outside the SLO; catches server bugs that answer with 4xx (2026-12-27 drill) |
 
 Each pair has a **long window**, which shows the budget is really being spent, and a **short window**, which shows it is still happening. This is the multiwindow, multi-burn-rate method from chapter 5 of Google's *SRE Workbook*. The short window also sets how long an alert keeps firing after the fix: up to 5 minutes for the 1h+5m pair, up to 30 minutes for the 6h+30m pair, and up to 6 hours for the slow ticket pair. Without it, the 1h rule alone would keep paging for up to an hour after recovery.
 
@@ -50,7 +51,7 @@ The full step-by-step is in the [runbook](../runbooks/demo-api.md). In short:
 1. Open **demo-api / SLOs** in Grafana. The *Burn rate* panels show which SLO and which window is hot. *Requests per second by status* and *Latency percentiles* show whether it's errors or slowness.
 2. Check what changed. In this platform every change is a Git commit, so the first question is the ArgoCD history: `kubectl -n argocd get application tenant-demo-api -o jsonpath='{.status.history}'`.
 3. If a recent change lines up with the start of the burn, roll it back: `git revert` the commit, merge, and sync the tenant (`scripts/argocd-sync.sh tenant-demo-api`). Roll back first, investigate after.
-4. If nothing changed, look at the pods: `kubectl -n demo-api get pods`, `kubectl -n demo-api logs deploy/demo-api`, and `kubectl -n demo-api describe pods` for OOM kills, restarts and failing probes.
+4. If nothing changed, look at the pods: `kubectl -n demo-api get pods`, `kubectl -n demo-api logs -l app.kubernetes.io/name=demo-api`, and `kubectl -n demo-api describe pods` for OOM kills, restarts and failing probes.
 5. `DemoApiNoTraffic`: check that `traffic-generator` is running and that the Service has endpoints (`kubectl -n demo-api get endpoints demo-api`).
 
 A worked example: the [2026-12-27 incident drill postmortem](../incidents/2026-12-27-demo-api-bad-release.md).

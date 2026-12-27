@@ -27,6 +27,15 @@ curl -sG localhost:9090/api/v1/query --data-urlencode 'query=slo:sli_error:ratio
 
 ### 2. Find the last change (1 minute)
 
+First, did a canary release just abort? demo-api releases as a canary (decision #18): a new version gets 20% of traffic and is rolled back automatically if its error rate is too high.
+
+```bash
+kubectl -n demo-api get rollout demo-api        # Degraded + RolloutAborted = a canary was stopped
+kubectl -n demo-api get analysisrun --sort-by=.metadata.creationTimestamp | tail -3
+```
+
+If it aborted, users are already back on the previous version: skip to step 3 only to revert the commit, so Git matches what is running and ArgoCD stops showing Degraded.
+
 ```bash
 kubectl -n argocd get application tenant-demo-api \
   -o jsonpath='{range .status.history[*]}{.deployedAt}{"  "}{.revision}{"\n"}{end}'
@@ -51,11 +60,11 @@ Then watch **Burn rate, short windows** fall. The 5-minute error ratio should be
 ```bash
 kubectl -n demo-api get pods                          # restarts? not Ready?
 kubectl -n demo-api describe pods | grep -A5 'Last State'   # OOMKilled? probe failures?
-kubectl -n demo-api logs deploy/demo-api --since=15m | tail -50
+kubectl -n demo-api logs -l app.kubernetes.io/name=demo-api --since=15m --tail=50
 kubectl -n demo-api get events --sort-by=.lastTimestamp | tail -20
 ```
 
-- **OOMKilled:** raise the memory limit in `gitops-manifests/demo-api/deployment.yaml` (PR, merge, sync).
+- **OOMKilled:** raise the memory limit in `gitops-manifests/demo-api/rollout.yaml` (PR, merge, sync).
 - **Node trouble:** `kubectl get nodes`; pods stuck `Pending` mean the quota or the node is full (`kubectl -n demo-api describe resourcequota`).
 
 ### 5. After it's over
@@ -87,3 +96,13 @@ kubectl -n demo-api get endpoints demo-api      # empty = no Ready pods behind t
 ```
 
 If the endpoints are empty, every pod is failing readiness, which is a real outage: treat it as a page and start from step 4 above.
+
+---
+
+## DemoApiClientErrorSpike (ticket)
+
+More than 5% of requests are getting a 4xx for 10 minutes. 4xx is outside the SLO, because it usually means the caller sent something wrong. A jump right after a deploy usually means the new version is wrong instead.
+
+1. Which codes and paths: `sum by (status, path) (rate(http_request_duration_seconds_count{namespace="demo-api", status=~"4.."}[10m]))`.
+2. Did it start at a deploy? Check the **Deploys** markers on the dashboard, or step 2 of the page runbook above. If so, revert it.
+3. A steady trickle of `404`s on unknown paths is client noise, not a bug.
