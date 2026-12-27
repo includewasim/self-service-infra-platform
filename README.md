@@ -10,7 +10,7 @@ Built as a hands-on demonstration of platform engineering fundamentals: least-pr
 
 Two self-service templates ship today: **New Microservice Environment** (namespace + least-privilege RBAC + quota) and **New Database** (a namespace-isolated Postgres instance with no public access and auto-generated credentials). Both go through the same review-then-deliver pipeline.
 
-The platform also runs its own reliability layer: Prometheus, Grafana and Alertmanager delivered by ArgoCD, and a demo service with **SLOs, error-budget burn-rate alerts (unit-tested with promtool) and an SLO dashboard**. See [docs/slo/demo-api.md](docs/slo/demo-api.md).
+The platform also runs its own reliability layer: Prometheus, Grafana and Alertmanager delivered by ArgoCD, and a demo service with **SLOs, error-budget burn-rate alerts (unit-tested with promtool) and an SLO dashboard**, plus a runbook and a [postmortem from an incident drill](docs/incidents/2026-12-27-demo-api-bad-release.md): a bad release detected in 5½ minutes and rolled back with `git revert` 83 seconds after the page. See [docs/slo/demo-api.md](docs/slo/demo-api.md).
 
 ---
 
@@ -280,7 +280,8 @@ kubectl get applications -n argocd
 | `platform/monitoring/` | Helm values for the monitoring stack, tuned for kind. |
 | `cluster/`, `scripts/` | kind cluster config, the bootstrap script, the tenant sync helper and the SLO rule test runner. |
 | `slo/tests/` | promtool unit tests for the SLO alert rules. |
-| `docs/slo/` | SLO definitions, alert policy and what to do when an alert fires. |
+| `docs/slo/` | SLO definitions and alert policy. |
+| `docs/runbooks/`, `docs/incidents/` | What to do when each alert fires, and postmortems. |
 | `backstage-templates/new-microservice/` | The microservice self-service template. |
 | `backstage-templates/new-database/` | The database self-service template. |
 | `backstage/` | The Backstage application itself, including the four custom scaffolder actions (`terraform:plan-review`, `terraform:apply`, `terraform:export-manifests`, `database:export-manifests`). |
