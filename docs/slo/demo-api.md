@@ -45,13 +45,15 @@ Every rule is covered by a unit test, and each test was checked against a delibe
 
 ## When an alert fires
 
+The full step-by-step is in the [runbook](../runbooks/demo-api.md). In short:
+
 1. Open **demo-api / SLOs** in Grafana. The *Burn rate* panels show which SLO and which window is hot. *Requests per second by status* and *Latency percentiles* show whether it's errors or slowness.
 2. Check what changed. In this platform every change is a Git commit, so the first question is the ArgoCD history: `kubectl -n argocd get application tenant-demo-api -o jsonpath='{.status.history}'`.
 3. If a recent change lines up with the start of the burn, roll it back: `git revert` the commit, merge, and sync the tenant (`scripts/argocd-sync.sh tenant-demo-api`). Roll back first, investigate after.
 4. If nothing changed, look at the pods: `kubectl -n demo-api get pods`, `kubectl -n demo-api logs deploy/demo-api`, and `kubectl -n demo-api describe pods` for OOM kills, restarts and failing probes.
 5. `DemoApiNoTraffic`: check that `traffic-generator` is running and that the Service has endpoints (`kubectl -n demo-api get endpoints demo-api`).
 
-A full incident runbook and a written postmortem come in milestone 3.
+A worked example: the [2026-12-27 incident drill postmortem](../incidents/2026-12-27-demo-api-bad-release.md).
 
 ## Error budget policy
 
