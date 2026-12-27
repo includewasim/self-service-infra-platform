@@ -1,0 +1,17 @@
+# Tells the platform's Prometheus to scrape this tenant. Prometheus selects ServiceMonitors
+# from every namespace (platform/monitoring/values.yaml), so tenants opt in with this file.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: demo-api
+  namespace: demo-api
+  labels:
+    app.kubernetes.io/name: demo-api
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: demo-api
+  endpoints:
+    - port: http-metrics
+      path: /metrics
+      interval: 15s

@@ -1,0 +1,32 @@
+# Platform monitoring: Prometheus, Alertmanager, Grafana, kube-state-metrics, node-exporter.
+# Platform components sync automatically (unlike tenants, which wait for a human sync):
+# see docs/decisions.md #6.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: 96.11.0
+      helm:
+        releaseName: kube-prometheus-stack
+        valueFiles:
+          - $values/platform/monitoring/values.yaml
+    - repoURL: https://github.com/includewasim/self-service-infra-platform.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # The chart's CRDs (Prometheus, Alertmanager) are too large for client-side apply.
+      - ServerSideApply=true

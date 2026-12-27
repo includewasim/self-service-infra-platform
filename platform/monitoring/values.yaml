@@ -1,0 +1,65 @@
+# Values for kube-prometheus-stack (chart version pinned in argocd-apps/monitoring.yaml).
+# Tuned for a 2-node kind cluster on a laptop.
+
+# kind runs etcd, the scheduler, the controller manager and kube-proxy bound to localhost
+# inside the node container, so Prometheus can't scrape them. Disable those scrapes and
+# their rules instead of shipping alerts that are permanently firing.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+defaultRules:
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+
+prometheus:
+  prometheusSpec:
+    # Pick up ServiceMonitors, PodMonitors and rules from every namespace, not only ones
+    # labelled for this Helm release. Tenants ship their own ServiceMonitor.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    retention: 7d
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        memory: 1536Mi
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
+
+grafana:
+  # Credentials come from a Secret created by scripts/cluster-up.sh, never from Git.
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  defaultDashboardsTimezone: browser
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+prometheus-node-exporter:
+  # Docker Desktop's VM does not mount / as shared, so the host root mount fails to start.
+  hostRootFsMount:
+    enabled: false

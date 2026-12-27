@@ -33,14 +33,52 @@ jobs:
         run: |
           curl -sSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
             | tar xz -C /usr/local/bin kubeconform
-      - name: Tenant manifests (strict schema check)
-        run: kubeconform -strict -summary gitops-manifests/
+      - name: Tenant manifests (strict schema check; ServiceMonitor schema from the datree catalog)
+        run: |
+          kubeconform -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            gitops-manifests/
       - name: Argo CD manifests (CRD schemas from the datree catalog)
         run: |
           kubeconform -summary \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             argocd-apps/
+
+  monitoring:
+    name: render monitoring stack
+    runs-on: ubuntu-latest
+    env:
+      KUBECONFORM_VERSION: v0.6.7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Install kubeconform
+        run: |
+          curl -sSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar xz -C /usr/local/bin kubeconform
+      - name: Render kube-prometheus-stack with platform values and validate the output
+        run: |
+          # Read the chart version from the Argo CD Application so the two can't drift apart.
+          version=$(grep -A3 'chart: kube-prometheus-stack' argocd-apps/monitoring.yaml | awk '/targetRevision:/ {print $2}')
+          echo "chart version: ${version}"
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          helm template kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+            --version "${version}" --namespace monitoring \
+            -f platform/monitoring/values.yaml > rendered.yaml
+          kubeconform -summary -ignore-missing-schemas \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            rendered.yaml
+
+  scripts:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint platform scripts
+        run: shellcheck scripts/*.sh
 
   guardrails:
     name: tenant guardrails

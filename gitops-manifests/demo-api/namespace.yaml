@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  labels:
+    platform.io/managed-by: argocd
+    platform.io/tenant: demo-api
+  name: demo-api
