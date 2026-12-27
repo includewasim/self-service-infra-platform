@@ -124,7 +124,8 @@ Fixed by setting `automount_service_account_token = false` on the pod spec — a
 
 | Layer | Tool | Why |
 |---|---|---|
-| Local Kubernetes | `kind` | Real cluster, zero cost, fully disposable |
+| Local Kubernetes | `kind` (2 nodes, `scripts/cluster-up.sh`) | Real cluster, zero cost, fully disposable |
+| Monitoring | `kube-prometheus-stack` (Prometheus, Alertmanager, Grafana), delivered by ArgoCD | Every tenant can opt in to metrics with one `ServiceMonitor` file |
 | IaC | Terraform (`kubernetes` + `random` providers) | Plan/diff workflow; teaches the underlying API objects directly rather than hiding them behind CRDs |
 | GitOps delivery | ArgoCD + `ApplicationSet` | Git as the single source of truth; new tenants auto-discovered across both template types, zero hand-written per-tenant config |
 | Developer portal | Backstage (Node 22, Yarn 4) | Self-service catalog; extended with four custom scaffolder actions |
@@ -145,6 +146,15 @@ Fixed by setting `automount_service_account_token = false` on the pod spec — a
 - A free Groq API key ([console.groq.com](https://console.groq.com) — no card required)
 
 ---
+
+## Quick start (cluster, ArgoCD, monitoring, tenants)
+
+```bash
+scripts/cluster-up.sh                     # kind + ArgoCD + monitoring + tenant ApplicationSet
+scripts/argocd-sync.sh tenant-demo-api    # the human sync step for a tenant
+```
+
+The script is idempotent, pins the ArgoCD version, and prints how to open Grafana, Prometheus and the ArgoCD UI. `PLATFORM_REVISION=<branch>` points ArgoCD at a branch, which is how a change is tested before it's merged. Backstage (step 5 below) is still started by hand.
 
 ## Setting it up from scratch
 
@@ -210,6 +220,22 @@ kubectl exec -n <db-name> <db-name>-postgres-0 -- \
 # (1 row)
 ```
 
+**Monitoring: the demo tenant is scraped and serving traffic:**
+```bash
+kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090:9090 &
+curl -sG localhost:9090/api/v1/query --data-urlencode 'query=up{namespace="demo-api"}'
+# one result per demo-api pod, value "1"
+curl -sG localhost:9090/api/v1/query \
+  --data-urlencode 'query=histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace="demo-api"}[5m])))'
+# p95 latency in seconds (about 0.005 on a laptop)
+```
+
+**Monitoring heals itself:**
+```bash
+kubectl -n monitoring delete deploy kube-prometheus-stack-grafana
+kubectl -n monitoring get deploy kube-prometheus-stack-grafana   # back within seconds, recreated by ArgoCD
+```
+
 **Confirm ArgoCD auto-discovered a merged tenant, no manually-written `Application`:**
 ```bash
 kubectl get applications -n argocd
@@ -224,6 +250,8 @@ kubectl get applications -n argocd
 | Backstage frontend | 3000 |
 | Backstage backend | 7007 |
 | ArgoCD UI (via `kubectl port-forward`) | 8080 |
+| Grafana (via `kubectl port-forward`) | 3001 |
+| Prometheus (via `kubectl port-forward`) | 9090 |
 | Postgres (in-cluster only, `ClusterIP`) | 5432 |
 
 ---
@@ -234,7 +262,9 @@ kubectl get applications -n argocd
 |---|---|
 | `terraform-golden-path/` | The original hand-written Terraform module — namespace + scoped RBAC + quota. The reference implementation everything else was built to match. |
 | `gitops-manifests/` | Source of truth ArgoCD watches. One subfolder per tenant, regardless of which template created it. |
-| `argocd-apps/` | ArgoCD `Application` and `ApplicationSet` definitions. |
+| `argocd-apps/` | ArgoCD `Application` and `ApplicationSet` definitions, including the `monitoring` platform app. |
+| `platform/monitoring/` | Helm values for the monitoring stack, tuned for kind. |
+| `cluster/`, `scripts/` | kind cluster config, the bootstrap script and the tenant sync helper. |
 | `backstage-templates/new-microservice/` | The microservice self-service template. |
 | `backstage-templates/new-database/` | The database self-service template. |
 | `backstage/` | The Backstage application itself, including the four custom scaffolder actions (`terraform:plan-review`, `terraform:apply`, `terraform:export-manifests`, `database:export-manifests`). |
