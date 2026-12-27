@@ -72,6 +72,15 @@ jobs:
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             rendered.yaml
 
+  slo:
+    name: SLO alert rule tests (promtool)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # yq is preinstalled on GitHub's Ubuntu runners; promtool runs from the Prometheus image.
+      - name: Check and unit-test the SLO rules
+        run: scripts/test-slo-rules.sh
+
   scripts:
     name: shellcheck
     runs-on: ubuntu-latest

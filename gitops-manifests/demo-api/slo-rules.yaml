@@ -1,0 +1,185 @@
+# SLOs for demo-api. Written up in docs/slo/demo-api.md, tested by slo/tests/demo-api.test.yaml.
+#
+#   availability: 99.5% of requests succeed (non-5xx)        over 28 days -> error budget 0.5%
+#   latency:      99%   of requests finish in under 250 ms    over 28 days -> error budget 1%
+#
+# SLI requests exclude the kubelet's /healthz and /readyz probes: they aren't user traffic.
+# Alerts use multiwindow, multi-burn-rate rules (Google SRE Workbook, ch. 5): a long window
+# shows the budget is really being spent, a short window shows it is still happening now.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: demo-api-slo
+  namespace: demo-api
+  labels:
+    app.kubernetes.io/name: demo-api
+spec:
+  groups:
+    - name: demo-api-slo-sli-fast
+      interval: 30s
+      rules:
+        # Availability: share of requests that failed with a 5xx.
+        # "or vector(0)" keeps the series at 0 instead of empty when there are no errors.
+        - record: slo:sli_error:ratio_rate5m
+          labels: {service: demo-api, slo: availability}
+          expr: |
+            (sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz", status=~"5.."}[5m])) or vector(0))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[5m]))
+        - record: slo:sli_error:ratio_rate30m
+          labels: {service: demo-api, slo: availability}
+          expr: |
+            (sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz", status=~"5.."}[30m])) or vector(0))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[30m]))
+        - record: slo:sli_error:ratio_rate1h
+          labels: {service: demo-api, slo: availability}
+          expr: |
+            (sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz", status=~"5.."}[1h])) or vector(0))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[1h]))
+        - record: slo:sli_error:ratio_rate2h
+          labels: {service: demo-api, slo: availability}
+          expr: |
+            (sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz", status=~"5.."}[2h])) or vector(0))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[2h]))
+        - record: slo:sli_error:ratio_rate6h
+          labels: {service: demo-api, slo: availability}
+          expr: |
+            (sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz", status=~"5.."}[6h])) or vector(0))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[6h]))
+
+        # Latency: share of requests slower than 250 ms (not in the le="0.25" bucket).
+        - record: slo:sli_error:ratio_rate5m
+          labels: {service: demo-api, slo: latency}
+          expr: |
+            1 - sum(rate(http_request_duration_seconds_bucket{namespace="demo-api", path!~"healthz|readyz", le="0.25"}[5m]))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[5m]))
+        - record: slo:sli_error:ratio_rate30m
+          labels: {service: demo-api, slo: latency}
+          expr: |
+            1 - sum(rate(http_request_duration_seconds_bucket{namespace="demo-api", path!~"healthz|readyz", le="0.25"}[30m]))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[30m]))
+        - record: slo:sli_error:ratio_rate1h
+          labels: {service: demo-api, slo: latency}
+          expr: |
+            1 - sum(rate(http_request_duration_seconds_bucket{namespace="demo-api", path!~"healthz|readyz", le="0.25"}[1h]))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[1h]))
+        - record: slo:sli_error:ratio_rate2h
+          labels: {service: demo-api, slo: latency}
+          expr: |
+            1 - sum(rate(http_request_duration_seconds_bucket{namespace="demo-api", path!~"healthz|readyz", le="0.25"}[2h]))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[2h]))
+        - record: slo:sli_error:ratio_rate6h
+          labels: {service: demo-api, slo: latency}
+          expr: |
+            1 - sum(rate(http_request_duration_seconds_bucket{namespace="demo-api", path!~"healthz|readyz", le="0.25"}[6h]))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[6h]))
+
+        # The SLO targets as series, so alerts and dashboards read them instead of hardcoding.
+        - record: slo:error_budget:ratio
+          labels: {service: demo-api, slo: availability}
+          expr: vector(0.005)
+        - record: slo:error_budget:ratio
+          labels: {service: demo-api, slo: latency}
+          expr: vector(0.01)
+
+    # Long windows change slowly and cost more to compute, so they are evaluated less often.
+    - name: demo-api-slo-sli-slow
+      interval: 5m
+      rules:
+        - record: slo:sli_error:ratio_rate1d
+          labels: {service: demo-api, slo: availability}
+          expr: |
+            (sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz", status=~"5.."}[1d])) or vector(0))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[1d]))
+        - record: slo:sli_error:ratio_rate3d
+          labels: {service: demo-api, slo: availability}
+          expr: |
+            (sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz", status=~"5.."}[3d])) or vector(0))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[3d]))
+        - record: slo:sli_error:ratio_rate28d
+          labels: {service: demo-api, slo: availability}
+          expr: |
+            (sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz", status=~"5.."}[28d])) or vector(0))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[28d]))
+        - record: slo:sli_error:ratio_rate1d
+          labels: {service: demo-api, slo: latency}
+          expr: |
+            1 - sum(rate(http_request_duration_seconds_bucket{namespace="demo-api", path!~"healthz|readyz", le="0.25"}[1d]))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[1d]))
+        - record: slo:sli_error:ratio_rate3d
+          labels: {service: demo-api, slo: latency}
+          expr: |
+            1 - sum(rate(http_request_duration_seconds_bucket{namespace="demo-api", path!~"healthz|readyz", le="0.25"}[3d]))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[3d]))
+        - record: slo:sli_error:ratio_rate28d
+          labels: {service: demo-api, slo: latency}
+          expr: |
+            1 - sum(rate(http_request_duration_seconds_bucket{namespace="demo-api", path!~"healthz|readyz", le="0.25"}[28d]))
+            / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[28d]))
+
+    - name: demo-api-slo-budget
+      interval: 5m
+      rules:
+        # 1 = whole budget left, 0 = spent, negative = SLO broken for the 28-day window.
+        - record: slo:error_budget_remaining:ratio
+          expr: 1 - (slo:sli_error:ratio_rate28d{service="demo-api"} / on (service, slo) slo:error_budget:ratio{service="demo-api"})
+
+    - name: demo-api-slo-alerts
+      interval: 30s
+      rules:
+        # Page: at 14.4x the budget is gone in ~2 days (2% of it per hour);
+        # at 6x it is gone in ~5 days (5% per 6 hours).
+        - alert: DemoApiErrorBudgetBurnFast
+          expr: |
+            (
+                slo:sli_error:ratio_rate1h{service="demo-api"}  > on (service, slo) (14.4 * slo:error_budget:ratio{service="demo-api"})
+              and
+                slo:sli_error:ratio_rate5m{service="demo-api"}  > on (service, slo) (14.4 * slo:error_budget:ratio{service="demo-api"})
+            )
+            or
+            (
+                slo:sli_error:ratio_rate6h{service="demo-api"}  > on (service, slo) (6 * slo:error_budget:ratio{service="demo-api"})
+              and
+                slo:sli_error:ratio_rate30m{service="demo-api"} > on (service, slo) (6 * slo:error_budget:ratio{service="demo-api"})
+            )
+          for: 2m
+          labels:
+            severity: page
+          annotations:
+            summary: demo-api is burning its error budget fast
+            description: At the current rate the 28-day error budget runs out within days. Check recent deploys first.
+            runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+
+        # Ticket: at 3x the budget is gone in ~9 days; at 1x it runs out right at the end of the window.
+        - alert: DemoApiErrorBudgetBurnSlow
+          expr: |
+            (
+                slo:sli_error:ratio_rate1d{service="demo-api"}  > on (service, slo) (3 * slo:error_budget:ratio{service="demo-api"})
+              and
+                slo:sli_error:ratio_rate2h{service="demo-api"}  > on (service, slo) (3 * slo:error_budget:ratio{service="demo-api"})
+            )
+            or
+            (
+                slo:sli_error:ratio_rate3d{service="demo-api"}  > on (service, slo) (1 * slo:error_budget:ratio{service="demo-api"})
+              and
+                slo:sli_error:ratio_rate6h{service="demo-api"}  > on (service, slo) (1 * slo:error_budget:ratio{service="demo-api"})
+            )
+          for: 15m
+          labels:
+            severity: ticket
+          annotations:
+            summary: demo-api is slowly eating its error budget
+            description: Not urgent, but the SLO will be missed this window if nothing changes.
+            runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+
+        # SLO alerts can't fire without traffic, so silence on the SLI is an incident of its own.
+        - alert: DemoApiNoTraffic
+          expr: |
+            (sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[5m])) or vector(0)) == 0
+          for: 10m
+          labels:
+            severity: ticket
+            service: demo-api
+          annotations:
+            summary: demo-api has served no requests for 10 minutes
+            description: The SLO alerts are blind while there is no traffic. Check the traffic generator and the Service endpoints.
+            runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires

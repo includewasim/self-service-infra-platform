@@ -1,0 +1,157 @@
+# Unit tests for gitops-manifests/demo-api/slo-rules.yaml, run with scripts/test-slo-rules.sh.
+# Each test feeds Prometheus fake traffic (one sample per minute) and checks which alerts fire.
+rule_files:
+  - .generated/demo-api-rules.yaml
+evaluation_interval: 30s
+
+tests:
+  # Healthy service: 1 req/s, no errors, everything under 250 ms. Nothing may fire.
+  - name: healthy traffic fires nothing
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="200"}'
+        values: '0+60x480'
+      - series: 'http_request_duration_seconds_bucket{namespace="demo-api", path="root", status="200", le="0.25"}'
+        values: '0+60x480'
+      # Kubelet probes are excluded from the SLI: failing probes must not count as user errors.
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="healthz", status="500"}'
+        values: '0+60x480'
+    promql_expr_test:
+      - expr: slo:sli_error:ratio_rate5m{slo="availability"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slo:sli_error:ratio_rate5m{service="demo-api", slo="availability"}'
+            value: 0
+      - expr: slo:sli_error:ratio_rate5m{slo="latency"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slo:sli_error:ratio_rate5m{service="demo-api", slo="latency"}'
+            value: 0
+    alert_rule_test:
+      - {eval_time: 30m, alertname: DemoApiErrorBudgetBurnFast, exp_alerts: []}
+      - {eval_time: 8h, alertname: DemoApiErrorBudgetBurnSlow, exp_alerts: []}
+      - {eval_time: 30m, alertname: DemoApiNoTraffic, exp_alerts: []}
+
+  # 20% of requests fail (40x the 0.5% budget): page within minutes.
+  - name: availability outage pages
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="200"}'
+        values: '0+48x120'
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="500"}'
+        values: '0+12x120'
+      - series: 'http_request_duration_seconds_bucket{namespace="demo-api", path="root", status="200", le="0.25"}'
+        values: '0+48x120'
+      - series: 'http_request_duration_seconds_bucket{namespace="demo-api", path="root", status="500", le="0.25"}'
+        values: '0+12x120'
+    promql_expr_test:
+      - expr: slo:sli_error:ratio_rate5m{slo="availability"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'slo:sli_error:ratio_rate5m{service="demo-api", slo="availability"}'
+            value: 0.2
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DemoApiErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels: {severity: page, service: demo-api, slo: availability}
+            exp_annotations:
+              summary: demo-api is burning its error budget fast
+              description: At the current rate the 28-day error budget runs out within days. Check recent deploys first.
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+
+  # 1% of requests fail (2x budget) for 8 hours: no page, but a ticket.
+  - name: slow availability burn opens a ticket, not a page
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="200"}'
+        values: '0+59.4x480'
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="500"}'
+        values: '0+0.6x480'
+      - series: 'http_request_duration_seconds_bucket{namespace="demo-api", path="root", status="200", le="0.25"}'
+        values: '0+59.4x480'
+      - series: 'http_request_duration_seconds_bucket{namespace="demo-api", path="root", status="500", le="0.25"}'
+        values: '0+0.6x480'
+    alert_rule_test:
+      - {eval_time: 8h, alertname: DemoApiErrorBudgetBurnFast, exp_alerts: []}
+      - eval_time: 8h
+        alertname: DemoApiErrorBudgetBurnSlow
+        exp_alerts:
+          - exp_labels: {severity: ticket, service: demo-api, slo: availability}
+            exp_annotations:
+              summary: demo-api is slowly eating its error budget
+              description: Not urgent, but the SLO will be missed this window if nothing changes.
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+
+
+  # 5 healthy hours, then 15 minutes at 50% errors. The 6h window stays under 6x the budget,
+  # so only the 1h/5m pair (14.4x) can catch this one.
+  - name: short sharp outage pages through the 1h window
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="200"}'
+        values: '0+60x300 18030+30x14'
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="500"}'
+        values: '0x300 30+30x14'
+    alert_rule_test:
+      - eval_time: 315m
+        alertname: DemoApiErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels: {severity: page, service: demo-api, slo: availability}
+            exp_annotations:
+              summary: demo-api is burning its error budget fast
+              description: At the current rate the 28-day error budget runs out within days. Check recent deploys first.
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+
+  # A steady 5% error rate (10x the budget) is under the 14.4x line, so only the
+  # 6h/30m pair (6x) can catch it.
+  - name: sustained 5% errors page through the 6h window
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="200"}'
+        values: '0+57x120'
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="500"}'
+        values: '0+3x120'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: DemoApiErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels: {severity: page, service: demo-api, slo: availability}
+            exp_annotations:
+              summary: demo-api is burning its error budget fast
+              description: At the current rate the 28-day error budget runs out within days. Check recent deploys first.
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+
+  # Every request succeeds, but 20% take longer than 250 ms (20x the 1% budget): page on latency.
+  - name: latency degradation pages on the latency SLO only
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="200"}'
+        values: '0+60x120'
+      - series: 'http_request_duration_seconds_bucket{namespace="demo-api", path="root", status="200", le="0.25"}'
+        values: '0+48x120'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DemoApiErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels: {severity: page, service: demo-api, slo: latency}
+            exp_annotations:
+              summary: demo-api is burning its error budget fast
+              description: At the current rate the 28-day error budget runs out within days. Check recent deploys first.
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+
+  # No requests at all: the SLO alerts are blind, so this one must fire instead.
+  - name: no traffic opens a ticket
+    interval: 1m
+    input_series:
+      - series: 'up{job="unrelated"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DemoApiNoTraffic
+        exp_alerts:
+          - exp_labels: {severity: ticket, service: demo-api}
+            exp_annotations:
+              summary: demo-api has served no requests for 10 minutes
+              description: The SLO alerts are blind while there is no traffic. Check the traffic generator and the Service endpoints.
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires

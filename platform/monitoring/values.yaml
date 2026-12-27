@@ -28,7 +28,9 @@ prometheus:
     podMonitorSelectorNilUsesHelmValues: false
     ruleSelectorNilUsesHelmValues: false
     probeSelectorNilUsesHelmValues: false
-    retention: 7d
+    # SLOs are measured over 28 days (gitops-manifests/demo-api/slo-rules.yaml), so keep a bit more.
+    # Storage is the pod's emptyDir on kind: data survives Prometheus config reloads, not pod restarts.
+    retention: 30d
     resources:
       requests:
         cpu: 200m
