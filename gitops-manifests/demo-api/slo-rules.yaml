@@ -81,9 +81,11 @@ spec:
           labels: {service: demo-api, slo: latency}
           expr: vector(0.01)
 
-    # Long windows change slowly and cost more to compute, so they are evaluated less often.
+    # Long windows change slowly and cost more to compute, so they are evaluated less often,
+    # but well inside Prometheus's 5-minute lookback. At a 5m interval the series dropped out of
+    # instant queries (found in the 2026-12-27 incident drill: the budget panel went blank).
     - name: demo-api-slo-sli-slow
-      interval: 5m
+      interval: 2m
       rules:
         - record: slo:sli_error:ratio_rate1d
           labels: {service: demo-api, slo: availability}
@@ -117,7 +119,7 @@ spec:
             / sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[28d]))
 
     - name: demo-api-slo-budget
-      interval: 5m
+      interval: 2m
       rules:
         # 1 = whole budget left, 0 = spent, negative = SLO broken for the 28-day window.
         - record: slo:error_budget_remaining:ratio
@@ -147,7 +149,7 @@ spec:
           annotations:
             summary: demo-api is burning its error budget fast
             description: At the current rate the 28-day error budget runs out within days. Check recent deploys first.
-            runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+            runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md
 
         # Ticket: at 3x the budget is gone in ~9 days; at 1x it runs out right at the end of the window.
         - alert: DemoApiErrorBudgetBurnSlow
@@ -169,7 +171,7 @@ spec:
           annotations:
             summary: demo-api is slowly eating its error budget
             description: Not urgent, but the SLO will be missed this window if nothing changes.
-            runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+            runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md
 
         # SLO alerts can't fire without traffic, so silence on the SLI is an incident of its own.
         - alert: DemoApiNoTraffic
@@ -182,4 +184,4 @@ spec:
           annotations:
             summary: demo-api has served no requests for 10 minutes
             description: The SLO alerts are blind while there is no traffic. Check the traffic generator and the Service endpoints.
-            runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+            runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md

@@ -58,7 +58,7 @@ tests:
             exp_annotations:
               summary: demo-api is burning its error budget fast
               description: At the current rate the 28-day error budget runs out within days. Check recent deploys first.
-              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md
 
   # 1% of requests fail (2x budget) for 8 hours: no page, but a ticket.
   - name: slow availability burn opens a ticket, not a page
@@ -81,7 +81,7 @@ tests:
             exp_annotations:
               summary: demo-api is slowly eating its error budget
               description: Not urgent, but the SLO will be missed this window if nothing changes.
-              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md
 
 
   # 5 healthy hours, then 15 minutes at 50% errors. The 6h window stays under 6x the budget,
@@ -101,7 +101,7 @@ tests:
             exp_annotations:
               summary: demo-api is burning its error budget fast
               description: At the current rate the 28-day error budget runs out within days. Check recent deploys first.
-              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md
 
   # A steady 5% error rate (10x the budget) is under the 14.4x line, so only the
   # 6h/30m pair (6x) can catch it.
@@ -120,7 +120,7 @@ tests:
             exp_annotations:
               summary: demo-api is burning its error budget fast
               description: At the current rate the 28-day error budget runs out within days. Check recent deploys first.
-              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md
 
   # Every request succeeds, but 20% take longer than 250 ms (20x the 1% budget): page on latency.
   - name: latency degradation pages on the latency SLO only
@@ -138,7 +138,7 @@ tests:
             exp_annotations:
               summary: demo-api is burning its error budget fast
               description: At the current rate the 28-day error budget runs out within days. Check recent deploys first.
-              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md
 
   # No requests at all: the SLO alerts are blind, so this one must fire instead.
   - name: no traffic opens a ticket
@@ -154,4 +154,4 @@ tests:
             exp_annotations:
               summary: demo-api has served no requests for 10 minutes
               description: The SLO alerts are blind while there is no traffic. Check the traffic generator and the Service endpoints.
-              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/slo/demo-api.md#when-an-alert-fires
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md

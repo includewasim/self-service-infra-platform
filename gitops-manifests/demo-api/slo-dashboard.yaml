@@ -1,5 +1,6 @@
 # Grafana dashboard for the demo-api SLOs. Grafana's sidecar loads every ConfigMap labelled
 # grafana_dashboard="1" from any namespace, so the dashboard ships with the tenant.
+# The "Deploys" annotation marks every ArgoCD sync of the tenant.
 # Panels read the recording rules in slo-rules.yaml, not raw metrics, so the dashboard and the
 # alerts can't disagree about what the SLI is.
 apiVersion: v1
@@ -40,7 +41,21 @@ data:
         ]
       },
       "annotations": {
-        "list": []
+        "list": [
+          {
+            "name": "Deploys",
+            "enable": true,
+            "iconColor": "blue",
+            "datasource": {
+              "type": "prometheus",
+              "uid": "${datasource}"
+            },
+            "expr": "changes(argocd_app_sync_total{name=\"tenant-demo-api\", phase=\"Succeeded\"}[1m]) > 0",
+            "step": "30s",
+            "titleFormat": "Deploy: tenant-demo-api",
+            "textFormat": "ArgoCD sync succeeded"
+          }
+        ]
       },
       "panels": [
         {

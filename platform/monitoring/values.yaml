@@ -21,6 +21,19 @@ defaultRules:
     kubeProxy: false
 
 prometheus:
+  # Scrape ArgoCD's application controller, so dashboards can mark every deploy
+  # (argocd_app_sync_total). Added after the 2026-12-27 incident drill: finding the bad
+  # deploy took a terminal command instead of a glance at the dashboard.
+  additionalServiceMonitors:
+    - name: argocd-application-controller
+      namespaceSelector:
+        matchNames: [argocd]
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: argocd-metrics
+      endpoints:
+        - port: metrics
+          interval: 30s
   prometheusSpec:
     # Pick up ServiceMonitors, PodMonitors and rules from every namespace, not only ones
     # labelled for this Helm release. Tenants ship their own ServiceMonitor.
