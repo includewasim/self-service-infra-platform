@@ -23,7 +23,7 @@ Everything below was measured on the running platform, not estimated. Each row l
 | AI guardrail | Blocked 2 high-risk Terraform plans before apply: write access to secrets, and an auto-mounted ServiceAccount token ([proof](#guardrails-by-construction)) |
 | Self-healing | Grafana deployment deleted by hand: recreated by ArgoCD in about 5 seconds ([decision #13](docs/decisions.md)) |
 | SLO alerting | 22 recording and alert rules, 7 promtool unit tests; mutating the thresholds makes the tests fail ([SLO doc](docs/slo/demo-api.md)) |
-| Incident drill | Bad release paged in **5 min 30 s**, rolled back with `git revert` **83 s** after the page, errors at 0 within 6 minutes ([postmortem](docs/incidents/2026-12-27-demo-api-bad-release.md)) |
+| Incident drill | Bad release paged in **5 min 30 s**, rolled back with `git revert` **83 s** after the page; errors stopped as soon as the rollback rolled out ([postmortem](docs/incidents/2026-12-27-demo-api-bad-release.md)) |
 | Found by the drill | A real bug in the SLO rules (budget panel blank) and an SLI blind spot (4xx errors not counted), both written up; the bug is fixed |
 | CI | 6 jobs on every push: Terraform validate, kubeconform, Helm render, promtool tests, shellcheck, guardrail checks |
 
