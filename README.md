@@ -10,6 +10,8 @@ Built as a hands-on demonstration of platform engineering fundamentals: least-pr
 
 Two self-service templates ship today: **New Microservice Environment** (namespace + least-privilege RBAC + quota) and **New Database** (a namespace-isolated Postgres instance with no public access and auto-generated credentials). Both go through the same review-then-deliver pipeline.
 
+The platform also runs its own reliability layer: Prometheus, Grafana and Alertmanager delivered by ArgoCD, and a demo service with **SLOs, error-budget burn-rate alerts (unit-tested with promtool) and an SLO dashboard**. See [docs/slo/demo-api.md](docs/slo/demo-api.md).
+
 ---
 
 ## The problem
@@ -126,6 +128,7 @@ Fixed by setting `automount_service_account_token = false` on the pod spec — a
 |---|---|---|
 | Local Kubernetes | `kind` (2 nodes, `scripts/cluster-up.sh`) | Real cluster, zero cost, fully disposable |
 | Monitoring | `kube-prometheus-stack` (Prometheus, Alertmanager, Grafana), delivered by ArgoCD | Every tenant can opt in to metrics with one `ServiceMonitor` file |
+| SLOs | Prometheus recording rules + multiwindow burn-rate alerts, promtool unit tests, Grafana dashboard as code | Alerts tied to the error budget, not arbitrary thresholds; tested before they ship |
 | IaC | Terraform (`kubernetes` + `random` providers) | Plan/diff workflow; teaches the underlying API objects directly rather than hiding them behind CRDs |
 | GitOps delivery | ArgoCD + `ApplicationSet` | Git as the single source of truth; new tenants auto-discovered across both template types, zero hand-written per-tenant config |
 | Developer portal | Backstage (Node 22, Yarn 4) | Self-service catalog; extended with four custom scaffolder actions |
@@ -236,6 +239,17 @@ kubectl -n monitoring delete deploy kube-prometheus-stack-grafana
 kubectl -n monitoring get deploy kube-prometheus-stack-grafana   # back within seconds, recreated by ArgoCD
 ```
 
+**SLO alerts: unit tests, then a live page:**
+```bash
+scripts/test-slo-rules.sh
+# SUCCESS: 22 rules found ... SUCCESS (7 tests)
+
+# Send deliberate 500s for 6 minutes, then watch the page alert go pending -> firing
+kubectl -n demo-api exec deploy/traffic-generator -- sh -c \
+  'end=$(( $(date +%s) + 360 )); while [ $(date +%s) -lt $end ]; do curl -s -o /dev/null http://demo-api:9898/status/500; sleep 0.3; done'
+curl -sG localhost:9090/api/v1/query --data-urlencode 'query=ALERTS{alertname="DemoApiErrorBudgetBurnFast"}'
+```
+
 **Confirm ArgoCD auto-discovered a merged tenant, no manually-written `Application`:**
 ```bash
 kubectl get applications -n argocd
@@ -264,7 +278,9 @@ kubectl get applications -n argocd
 | `gitops-manifests/` | Source of truth ArgoCD watches. One subfolder per tenant, regardless of which template created it. |
 | `argocd-apps/` | ArgoCD `Application` and `ApplicationSet` definitions, including the `monitoring` platform app. |
 | `platform/monitoring/` | Helm values for the monitoring stack, tuned for kind. |
-| `cluster/`, `scripts/` | kind cluster config, the bootstrap script and the tenant sync helper. |
+| `cluster/`, `scripts/` | kind cluster config, the bootstrap script, the tenant sync helper and the SLO rule test runner. |
+| `slo/tests/` | promtool unit tests for the SLO alert rules. |
+| `docs/slo/` | SLO definitions, alert policy and what to do when an alert fires. |
 | `backstage-templates/new-microservice/` | The microservice self-service template. |
 | `backstage-templates/new-database/` | The database self-service template. |
 | `backstage/` | The Backstage application itself, including the four custom scaffolder actions (`terraform:plan-review`, `terraform:apply`, `terraform:export-manifests`, `database:export-manifests`). |

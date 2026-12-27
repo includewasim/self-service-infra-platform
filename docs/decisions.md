@@ -168,6 +168,28 @@ This document explains *why* things were built the way they were — the alterna
 
 ---
 
+## 16. Alert on error-budget burn rate, not on error-rate thresholds
+
+**Decision:** demo-api has two SLOs (99.5% availability, 99% of requests under 250 ms, both over 28 days) and alerts on how fast their error budgets are being spent, using multiwindow, multi-burn-rate rules from Google's *SRE Workbook*. A page fires at 14.4x burn over 1h+5m or 6x over 6h+30m. A ticket opens at 3x over 1d+2h or 1x over 3d+6h. Full write-up in [docs/slo/demo-api.md](slo/demo-api.md).
+
+**Alternative considered:** a plain threshold such as "error rate above 1% for 5 minutes".
+
+**Why this lost:** a threshold has no idea how much failure the service can afford. It pages on a 3-minute blip that costs almost nothing, and stays quiet through a steady 0.8% error rate that quietly uses up the month's budget. Burn rate ties every alert to the SLO: a page means the budget will be gone within days, a ticket means it will run out this window. The short window in each pair is what makes the alert stop once the problem is fixed. A 1h window alone keeps firing for up to an hour after recovery.
+
+**How it's proven, not just claimed:** seven promtool unit tests feed the rules synthetic traffic: healthy, a 20% outage, a slow 1% leak, a latency regression, no traffic, a short sharp outage and a steady 5% leak. The first version of the tests passed even with the 14.4x threshold changed to 50x, because the 20% outage also tripped the 6x rule. That gap was found by deliberately breaking the rules. Two targeted tests were added, one that only the 1h rule can catch and one that only the 6h rule can catch, and each broken copy now fails the test meant for it. On the live cluster, 500 errors injected at about 25% of traffic moved the page from pending to firing about 6 minutes after they started, and it reached Alertmanager.
+
+---
+
+## 17. A tenant ships its own SLO rules and dashboard
+
+**Decision:** `slo-rules.yaml` (a `PrometheusRule`) and `slo-dashboard.yaml` (a Grafana dashboard `ConfigMap`) live in the tenant's GitOps folder, next to the Deployment they describe. Prometheus picks up rules from every namespace (decision #15) and Grafana's sidecar loads labelled dashboards from every namespace.
+
+**Why:** the SLO is part of the service's contract, so it changes in the same pull request as the service. If the rules lived in the monitoring stack's values, a change to demo-api's paths or probes would need a second change somewhere else, and the two would drift. The dashboard reads the recording rules, not raw metrics, so the panels and the alerts can't disagree about what counts as an error.
+
+**What it cost:** `PrometheusRule` wraps the rule groups in Kubernetes metadata, and promtool only understands plain rule files. `scripts/test-slo-rules.sh` extracts the groups with yq before testing. That's one more moving part, accepted because the alternative was keeping two copies of the rules.
+
+---
+
 ## What would change for a real production version of this
 
 Being direct about the boundary between "portfolio demonstration" and "production-ready," since that's a fair question to be asked directly:
