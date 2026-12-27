@@ -14,6 +14,21 @@ The platform also runs its own reliability layer: Prometheus, Grafana and Alertm
 
 ---
 
+## At a glance
+
+Everything below was measured on the running platform, not estimated. Each row links to the evidence.
+
+| What | Result |
+|---|---|
+| AI guardrail | Blocked 2 high-risk Terraform plans before apply: write access to secrets, and an auto-mounted ServiceAccount token ([proof](#guardrails-by-construction)) |
+| Self-healing | Grafana deployment deleted by hand: recreated by ArgoCD in about 5 seconds ([decision #13](docs/decisions.md)) |
+| SLO alerting | 22 recording and alert rules, 7 promtool unit tests; mutating the thresholds makes the tests fail ([SLO doc](docs/slo/demo-api.md)) |
+| Incident drill | Bad release paged in **5 min 30 s**, rolled back with `git revert` **83 s** after the page; errors stopped as soon as the rollback rolled out ([postmortem](docs/incidents/2026-12-27-demo-api-bad-release.md)) |
+| Found by the drill | A real bug in the SLO rules (budget panel blank) and an SLI blind spot (4xx errors not counted), both written up; the bug is fixed |
+| CI | 6 jobs on every push: Terraform validate, kubeconform, Helm render, promtool tests, shellcheck, guardrail checks |
+
+---
+
 ## The problem
 
 Manual, ticket-driven infrastructure provisioning lets mistakes creep in — over-permissioned roles, missing resource limits, config drift between what's declared and what's actually running. This platform makes **the safe way to provision something the only way**, by encoding guardrails into the template itself, not by hoping someone remembers a checklist.
@@ -87,6 +102,27 @@ sequenceDiagram
 ```
 
 The `ApplicationSet` shown above is genuinely template-agnostic — it picks up microservice tenants and database tenants through the exact same mechanism, with zero tenant-type-specific ArgoCD configuration.
+
+### Reliability loop
+
+Every deploy and every rollback is a Git commit, and the same commits drive the alerts, the dashboard and the incident response:
+
+```mermaid
+flowchart LR
+    GIT[(Git: main)] -->|"merge, then sync"| ARGO[ArgoCD]
+    ARGO -->|deploys| SVC["demo-api<br/>(tenant)"]
+    ARGO -->|"deploys itself<br/>(auto-sync, self-heal)"| MON["Prometheus, Grafana,<br/>Alertmanager"]
+    SVC -->|"metrics via<br/>ServiceMonitor"| MON
+    ARGO -->|"sync events"| MON
+    MON -->|"SLO burn rate<br/>14.4x / 6x"| PAGE{{"Page:<br/>DemoApiErrorBudgetBurnFast"}}
+    PAGE -->|"runbook:<br/>find last deploy"| ONCALL[On-call]
+    ONCALL -->|"git revert"| GIT
+
+    style PAGE fill:#f9d5d5,stroke:#c0392b
+    style ARGO fill:#d5e8f9,stroke:#2980b9
+```
+
+The dashboard marks every ArgoCD sync, so "what changed just before the errors started?" is answered on the same graph as the errors.
 
 ---
 
@@ -296,6 +332,9 @@ kubectl get applications -n argocd
 - **Environment variables only load at process start.** Restarting a backend after exporting a new token doesn't help if the export happened in a different terminal, or after the process was already running — verify via `/proc/<pid>/environ`, not just `echo $VAR`.
 - **GitOps folder structure has to be decided before the first tenant, not after.** Retrofitting a flat `gitops-manifests/*.yaml` layout into a per-tenant subfolder structure (required for an `ApplicationSet` git generator) meant a one-time manual migration and temporarily orphaned ArgoCD ownership.
 - **A guardrail's prompt inherits the blind spots of whatever it was first written for.** The AI reviewer's prompt, written entirely around the microservice template's threat model, initially flagged the database template's own credentials Secret as a violation — a false positive that only surfaced because a second, structurally different template actually got built and tested against it, not assumed correct from the first template's success.
+- **A passing test suite can still miss a broken alert.** The first SLO tests still passed when the 14.4× page threshold was changed to 50×, because one outage tripped several alert windows at once. Two tests that each trip exactly one window fixed it; every threshold mutation now fails a test.
+- **A rule that runs as often as Prometheus's lookback window will have gaps.** Slow SLO rules evaluated every 5 minutes kept vanishing from queries, because 5 minutes is also how far back an instant query looks. Nobody noticed until the incident drill needed the "budget left" panel. They run every 2 minutes now.
+- **Resource limits are guesses until something gets OOMKilled.** Grafana's 256Mi limit looked fine and died at 253Mi on first start. The fix went through Git like any other change, and ArgoCD applied it in about 20 seconds.
 - **A generic action is worth checking for before writing a specialized one.** Two of the three actions the database template needed already existed, unmodified — `terraform:plan-review` and `terraform:apply` had no hardcoded assumptions about resource shape at all. Only the export step, which genuinely differs per template, needed new code.
 
 ---
