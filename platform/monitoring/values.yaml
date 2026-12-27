@@ -52,12 +52,13 @@ grafana:
     userKey: admin-user
     passwordKey: admin-password
   defaultDashboardsTimezone: browser
+  # First start on kind peaked at ~253Mi and was OOM-killed at a 256Mi limit.
   resources:
     requests:
       cpu: 50m
-      memory: 128Mi
-    limits:
       memory: 256Mi
+    limits:
+      memory: 512Mi
 
 prometheus-node-exporter:
   # Docker Desktop's VM does not mount / as shared, so the host root mount fails to start.
