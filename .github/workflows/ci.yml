@@ -39,13 +39,13 @@ jobs:
             | tar xz -C /usr/local/bin kubeconform
       - name: Tenant manifests (strict schema check; ServiceMonitor schema from the datree catalog)
         run: |
-          kubeconform -strict -summary \
+          scripts/retry.sh 3 kubeconform -strict -summary \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             gitops-manifests/
       - name: Argo CD manifests (CRD schemas from the datree catalog)
         run: |
-          kubeconform -summary \
+          scripts/retry.sh 3 kubeconform -summary \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             argocd-apps/
@@ -71,7 +71,7 @@ jobs:
           helm template kube-prometheus-stack prometheus-community/kube-prometheus-stack \
             --version "${version}" --namespace monitoring \
             -f platform/monitoring/values.yaml > rendered.yaml
-          kubeconform -summary -ignore-missing-schemas \
+          scripts/retry.sh 3 kubeconform -summary -ignore-missing-schemas \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
             rendered.yaml

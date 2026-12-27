@@ -22,9 +22,10 @@ Everything below was measured on the running platform, not estimated. Each row l
 |---|---|
 | AI guardrail | Blocked 2 high-risk Terraform plans before apply: write access to secrets, and an auto-mounted ServiceAccount token ([proof](#guardrails-by-construction)) |
 | Self-healing | Grafana deployment deleted by hand: recreated by ArgoCD in about 5 seconds ([decision #13](docs/decisions.md)) |
-| SLO alerting | 22 recording and alert rules, 7 promtool unit tests; mutating the thresholds makes the tests fail ([SLO doc](docs/slo/demo-api.md)) |
+| SLO alerting | 23 recording and alert rules, 9 promtool unit tests; mutating the thresholds makes the tests fail ([SLO doc](docs/slo/demo-api.md)) |
 | Incident drill | Bad release paged in **5 min 30 s**, rolled back with `git revert` **83 s** after the page; errors stopped as soon as the rollback rolled out ([postmortem](docs/incidents/2026-12-27-demo-api-bad-release.md)) |
 | Found by the drill | A real bug in the SLO rules (budget panel blank) and an SLI blind spot (4xx errors not counted), both written up; the bug is fixed |
+| Automatic rollback | The same bad release, re-run as a canary: **aborted by itself 72 s after the deploy**, about 13 failed requests instead of about 494, no page. A good release passed both checks ([re-run](docs/incidents/2026-12-27-demo-api-bad-release.md#follow-up-the-same-drill-re-run-against-the-fix), [decision #18](docs/decisions.md)) |
 | CI | 6 jobs on every push: Terraform validate, kubeconform, Helm render, promtool tests, shellcheck, guardrail checks |
 
 ---
@@ -110,7 +111,8 @@ Every deploy and every rollback is a Git commit, and the same commits drive the 
 ```mermaid
 flowchart LR
     GIT[(Git: main)] -->|"merge, then sync"| ARGO[ArgoCD]
-    ARGO -->|deploys| SVC["demo-api<br/>(tenant)"]
+    ARGO -->|"deploys as a canary<br/>(Argo Rollouts)"| SVC["demo-api<br/>(tenant)"]
+    MON -->|"canary error rate<br/>too high: abort"| SVC
     ARGO -->|"deploys itself<br/>(auto-sync, self-heal)"| MON["Prometheus, Grafana,<br/>Alertmanager"]
     SVC -->|"metrics via<br/>ServiceMonitor"| MON
     ARGO -->|"sync events"| MON
@@ -165,6 +167,7 @@ Fixed by setting `automount_service_account_token = false` on the pod spec — a
 | Local Kubernetes | `kind` (2 nodes, `scripts/cluster-up.sh`) | Real cluster, zero cost, fully disposable |
 | Monitoring | `kube-prometheus-stack` (Prometheus, Alertmanager, Grafana), delivered by ArgoCD | Every tenant can opt in to metrics with one `ServiceMonitor` file |
 | SLOs | Prometheus recording rules + multiwindow burn-rate alerts, promtool unit tests, Grafana dashboard as code | Alerts tied to the error budget, not arbitrary thresholds; tested before they ship |
+| Progressive delivery | Argo Rollouts, delivered by ArgoCD | New versions get 20% of traffic first; a Prometheus check on the canary pod aborts bad releases automatically |
 | IaC | Terraform (`kubernetes` + `random` providers) | Plan/diff workflow; teaches the underlying API objects directly rather than hiding them behind CRDs |
 | GitOps delivery | ArgoCD + `ApplicationSet` | Git as the single source of truth; new tenants auto-discovered across both template types, zero hand-written per-tenant config |
 | Developer portal | Backstage (Node 22, Yarn 4) | Self-service catalog; extended with four custom scaffolder actions |
@@ -278,12 +281,23 @@ kubectl -n monitoring get deploy kube-prometheus-stack-grafana   # back within s
 **SLO alerts: unit tests, then a live page:**
 ```bash
 scripts/test-slo-rules.sh
-# SUCCESS: 22 rules found ... SUCCESS (7 tests)
+# SUCCESS: 23 rules found ... SUCCESS (9 tests)
 
 # Send deliberate 500s for 6 minutes, then watch the page alert go pending -> firing
 kubectl -n demo-api exec deploy/traffic-generator -- sh -c \
   'end=$(( $(date +%s) + 360 )); while [ $(date +%s) -lt $end ]; do curl -s -o /dev/null http://demo-api:9898/status/500; sleep 0.3; done'
 curl -sG localhost:9090/api/v1/query --data-urlencode 'query=ALERTS{alertname="DemoApiErrorBudgetBurnFast"}'
+```
+
+**Canary releases abort bad versions by themselves:**
+```bash
+# On a branch (PLATFORM_REVISION=<branch> scripts/cluster-up.sh), add --random-error=true to the
+# podinfo command in gitops-manifests/demo-api/rollout.yaml, commit, push, then:
+scripts/argocd-sync.sh tenant-demo-api
+kubectl -n demo-api get rollout demo-api -w
+# Progressing ... then Degraded: RolloutAborted, about a minute after the sync
+kubectl -n demo-api get analysisrun
+# the canary-error-rate run shows Failed, with the measured error ratio
 ```
 
 **Confirm ArgoCD auto-discovered a merged tenant, no manually-written `Application`:**
@@ -314,6 +328,7 @@ kubectl get applications -n argocd
 | `gitops-manifests/` | Source of truth ArgoCD watches. One subfolder per tenant, regardless of which template created it. |
 | `argocd-apps/` | ArgoCD `Application` and `ApplicationSet` definitions, including the `monitoring` platform app. |
 | `platform/monitoring/` | Helm values for the monitoring stack, tuned for kind. |
+| `platform/argo-rollouts/` | Helm values for the Argo Rollouts controller. |
 | `cluster/`, `scripts/` | kind cluster config, the bootstrap script, the tenant sync helper and the SLO rule test runner. |
 | `slo/tests/` | promtool unit tests for the SLO alert rules. |
 | `docs/slo/` | SLO definitions and alert policy. |

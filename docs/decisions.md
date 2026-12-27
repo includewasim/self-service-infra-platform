@@ -190,6 +190,40 @@ This document explains *why* things were built the way they were — the alterna
 
 ---
 
+## 18. Canary releases with automatic abort (Argo Rollouts), not more alerts
+
+**Decision:** demo-api is a `Rollout`, not a `Deployment`. Each new version gets one pod in five (20% of traffic), an `AnalysisTemplate` asks Prometheus for that pod's share of non-2xx/3xx responses, and anything at or above 5% aborts the release. Then 60%, the same check, then 100%. The Argo Rollouts controller is a platform component delivered by ArgoCD with auto-sync, like monitoring (decision #13).
+
+**Why:** the 2026-12-27 drill showed the alerting worked, and that it was still too slow for a bad release: 5½ minutes to page, about 494 failed requests, a human needed to stop it. A tighter alert would only page sooner. A canary stops the damage itself and limits it to the canary's share of traffic. Re-running the same drill against the canary: aborted 72 seconds after the deploy, about 13 failed requests, no page. A harmless release passed both checks and reached 100% in about 4 minutes, so the check doesn't block good changes.
+
+**Why this check:** it compares only the canary's pods (Prometheus keeps the `rollouts-pod-template-hash` pod label), and it counts 4xx too, unlike the availability SLI: the drill's bad release returned 400s and 409s. On this service real traffic only hits valid paths, so a new version raising 4xx is the new version's fault. No traffic also fails the check, because a canary that served nothing proved nothing.
+
+**What it cost:**
+- Traffic splits by pod count, because there is no service mesh or ingress to split by percentage. That needs 5 replicas for a clean 20%, and steps can only move in fifths.
+- A release now takes about 4 minutes instead of seconds.
+- An abort protects users but leaves Git declaring the bad version, so ArgoCD shows the app Degraded until someone reverts the commit. That's deliberate: Git stays the source of truth, and a Degraded app is a visible to-do.
+- Moving from a Deployment needed one sync with pruning (`PRUNE=true scripts/argocd-sync.sh`), done in two steps so the Service never lost its endpoints.
+
+---
+
+## 19. A disposable EKS cluster, built to be cheap and to leave nothing behind
+
+**Status:** written and validated (`terraform validate` in CI), not yet applied. It waits on an AWS account.
+
+**Decision:** `infra/aws-eks/` creates a VPC, EKS and one node group with plain `aws_*` resources, and `scripts/eks-up.sh` installs the same platform on it with `KUBE_CONTEXT=platform-eks scripts/cluster-up.sh`. `scripts/eks-down.sh` destroys it and then lists anything still billing in the region, failing if it finds something.
+
+**Why these choices:**
+- **No NAT gateway:** it bills more per hour than the whole node group. Nodes sit in public subnets with public IPs, and their security group allows no inbound traffic from the internet.
+- **Spot nodes by default** (two instance types, for more spot pools), with `ON_DEMAND` one variable away.
+- **No load balancers or EBS volumes:** everything is reached with `kubectl port-forward` and Prometheus keeps data on `emptyDir`, so `terraform destroy` really removes everything.
+- **The API endpoint only accepts the caller's current IP**, and access entries (not the `aws-auth` ConfigMap) make only the creator an admin.
+- **`allowed_account_ids` in the provider:** Terraform refuses to touch any account but the one passed in, so a work profile on the same laptop can't be hit by mistake.
+- **Plain resources, not the community EKS module:** every IAM role and policy is visible in about 160 lines, which is the point of a learning project. A team running many clusters would use the module.
+
+**What it cost:** local Terraform state, acceptable only because the cluster lives for one session; anything long-lived needs an S3 backend with locking. The scripts are bash and assume the AWS CLI's `aws login` profile.
+
+---
+
 ## What would change for a real production version of this
 
 Being direct about the boundary between "portfolio demonstration" and "production-ready," since that's a fair question to be asked directly:

@@ -1,7 +1,7 @@
 # A small, disposable EKS cluster to run the same platform that runs on kind:
 # ArgoCD -> monitoring stack -> tenants, from the same Git repo.
 #
-# Cost choices (docs/decisions.md #18):
+# Cost choices (docs/decisions.md #19):
 # - Public subnets only, no NAT gateway. A NAT gateway costs more per hour than the whole
 #   node group; nodes get public IPs instead, and their security group allows no inbound
 #   traffic from the internet (EKS-managed rules only).

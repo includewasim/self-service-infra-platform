@@ -8,7 +8,7 @@
 | Duration | 7 min of user-facing errors (16:17:04 deploy → 16:23:57 rollback rolled out) |
 | Time to detect | 5 min 30 s (deploy → page firing) |
 | Time to mitigate | 1 min 23 s (page firing → rollback rolled out) |
-| Status | Resolved. 2 action items done in the same PR, 2 open. |
+| Status | Resolved. All 4 action items done; the drill was re-run against the fix (see the end). |
 
 Blameless: this is about how the system and the process behaved, not about who pushed the commit.
 
@@ -64,5 +64,29 @@ A configuration change enabled a failure mode in the service (`--random-error=tr
 |---|---|---|
 | 1 | Mark every ArgoCD sync on the SLO dashboard. Prometheus now scrapes ArgoCD's application controller (`argocd_app_sync_total`), and the dashboard has a **Deploys** annotation. Verified: the next sync showed up. | **Done** in this PR |
 | 2 | Run the slow SLO rule groups every 2 minutes, inside the lookback window. The budget series is now continuous. | **Done** in this PR |
-| 3 | Decide which 4xx codes the availability SLI should count. Options: count `409`/`429`, which usually mean a server-side problem, as errors; or add a separate alert on a sudden jump in the 4xx share, which catches server bugs without punishing real client errors. | Open |
-| 4 | Add a post-sync check: after a tenant sync, wait a few minutes and fail loudly (or roll back automatically) if the 5-minute error ratio jumps. That's the job of a progressive delivery tool such as Argo Rollouts with an analysis step. It would have stopped this release before most users saw it. | Open |
+| 3 | Decide which 4xx codes the availability SLI should count. Options: count `409`/`429`, which usually mean a server-side problem, as errors; or add a separate alert on a sudden jump in the 4xx share, which catches server bugs without punishing real client errors. | **Done**: the SLI stays 5xx-only, and `DemoApiClientErrorSpike` opens a ticket when 4xx passes 5% of requests for 10 minutes (promtool-tested). The canary check below counts 4xx as well. |
+| 4 | Add a post-sync check: after a tenant sync, wait a few minutes and fail loudly (or roll back automatically) if the 5-minute error ratio jumps. That's the job of a progressive delivery tool such as Argo Rollouts with an analysis step. It would have stopped this release before most users saw it. | **Done**: demo-api is a canary `Rollout` with a Prometheus analysis step ([decision #18](../decisions.md)). Re-run below. |
+
+## Follow-up: the same drill, re-run against the fix
+
+Same bad release (`--random-error=true`), same GitOps path, after action item 4 was built. demo-api now releases as a canary: one pod in five gets the new version, and Prometheus checks that pod before anything else changes.
+
+| Time | Event |
+|---|---|
+| 17:53:49 | ArgoCD syncs bad release `372087d`: one canary pod starts taking 20% of traffic |
+| 17:54:51 | First analysis measurement: **44% of the canary's responses fail** (limit: 5%) |
+| by 17:55:01 | **Release aborted automatically**; all 5 pods back on the previous version |
+| 17:56:04 | ArgoCD shows the app Degraded, because Git still declares the bad version |
+| 17:56:50 | Revert `e2c4e12` synced; app Synced and Healthy |
+
+| | First drill | Re-run with canary |
+|---|---|---|
+| Who stopped the bad release | On-call, after a page | The analysis step, automatically |
+| Deploy → errors stopped | 6 min 53 s | 72 s |
+| Failed requests | about 494 (about 14% of requests while live) | about 13 (only the canary's share of traffic) |
+| Page | Fired after 5 min 30 s | Never fired |
+| Human work | Diagnose, revert, sync, under pressure | Revert the commit afterwards, to clear the Degraded status |
+
+A harmless change (`2985510`, a version label on the pods) went through the same canary right after: both analysis runs passed and it reached 100% in about 4 minutes. So the check stops bad releases without blocking good ones.
+
+Request counts come from Prometheus `increase()` over the window, which extrapolates slightly; they're approximate, but the gap is real.

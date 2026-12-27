@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bring up the whole platform:
-#   kind cluster (or an existing cluster) -> ArgoCD -> monitoring stack -> tenant ApplicationSet.
+#   kind cluster (or an existing cluster) -> ArgoCD -> monitoring stack + Argo Rollouts -> tenant ApplicationSet.
 # Safe to re-run: every step skips work that is already done.
 #
 # Usage:
@@ -58,7 +58,7 @@ else
 fi
 
 log "Platform Applications (tracking revision: ${REVISION})"
-for app in monitoring.yaml tenant-appset.yaml; do
+for app in monitoring.yaml argo-rollouts.yaml tenant-appset.yaml; do
   sed -E "s|^([[:space:]]*(targetRevision\|revision):)[[:space:]]*main[[:space:]]*$|\1 ${REVISION}|" \
     "${REPO_ROOT}/argocd-apps/${app}" | kubectl apply -f -
 done

@@ -9,7 +9,7 @@ terraform {
   }
 
   # Local state on purpose: this cluster lives for one session and is destroyed the same day
-  # (docs/decisions.md #18). A long-lived environment would use an S3 backend with locking.
+  # (docs/decisions.md #19). A long-lived environment would use an S3 backend with locking.
 }
 
 provider "aws" {

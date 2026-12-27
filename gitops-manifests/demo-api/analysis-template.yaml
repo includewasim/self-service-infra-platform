@@ -1,0 +1,35 @@
+# The check every demo-api canary must pass before it gets more traffic (rollout.yaml).
+#
+# It looks only at the canary's own pods (Prometheus keeps the rollouts-pod-template-hash pod
+# label, see service-monitor.yaml) and counts every response that isn't 2xx or 3xx. That is
+# stricter than the availability SLI, which counts only 5xx: the 2026-12-27 drill showed a bad
+# release returning 400s and 409s that the SLI didn't see. Real traffic to this service only
+# hits valid paths, so a rise in 4xx on a new version is the new version's fault.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: canary-error-rate
+  namespace: demo-api
+spec:
+  args:
+    - name: canary-hash
+  metrics:
+    - name: canary-unexpected-status-ratio
+      # Let the canary pod take traffic and get scraped (every 15s) before the first look.
+      initialDelay: 60s
+      interval: 30s
+      count: 3
+      # One failed measurement aborts the release. No traffic at all also fails: a canary
+      # that serves nothing has proved nothing.
+      failureLimit: 0
+      successCondition: len(result) > 0 && result[0] < 0.05
+      provider:
+        prometheus:
+          address: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
+          query: |
+            (
+              sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz", status!~"2..|3..", rollouts_pod_template_hash="{{args.canary-hash}}"}[1m]))
+              or vector(0)
+            )
+            /
+            sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz", rollouts_pod_template_hash="{{args.canary-hash}}"}[1m]))

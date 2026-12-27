@@ -185,3 +185,22 @@ spec:
             summary: demo-api has served no requests for 10 minutes
             description: The SLO alerts are blind while there is no traffic. Check the traffic generator and the Service endpoints.
             runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md
+
+        # Not part of the SLO: 4xx usually means the client got it wrong. But a jump in 4xx after
+        # a change is often a server bug wearing a client-error code (2026-12-27 drill: a bad
+        # release returned 400s and 409s the availability SLI never counted). Ticket, not page.
+        - alert: DemoApiClientErrorSpike
+          expr: |
+            (
+              (sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz", status=~"4.."}[10m])) or vector(0))
+              /
+              sum(rate(http_request_duration_seconds_count{namespace="demo-api", path!~"healthz|readyz"}[10m]))
+            ) > 0.05
+          for: 10m
+          labels:
+            severity: ticket
+            service: demo-api
+          annotations:
+            summary: More than 5% of demo-api requests are failing with 4xx
+            description: Client errors are outside the SLO, but a jump right after a deploy usually means the new version is broken. Check recent deploys.
+            runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md
