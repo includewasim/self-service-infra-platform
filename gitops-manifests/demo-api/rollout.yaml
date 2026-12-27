@@ -62,7 +62,6 @@ spec:
             - --port=9898
             - --port-metrics=9797
             - --level=info
-            - --random-error=true
           ports:
             - name: http
               containerPort: 9898
