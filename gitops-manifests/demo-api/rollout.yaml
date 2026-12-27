@@ -1,19 +1,47 @@
 # Demo HTTP service the SLOs are measured against: podinfo (github.com/stefanprodan/podinfo).
 # It exposes Prometheus request metrics and can be told to fail or slow down on purpose,
-# which the milestone 3 incident drill relies on.
-apiVersion: apps/v1
-kind: Deployment
+# which the incident drills rely on.
+#
+# A Rollout instead of a Deployment (docs/decisions.md #18): every new version goes to one pod
+# in five (20% of traffic) first, Prometheus checks that pod's error rate (analysis-template.yaml),
+# and the release only continues if the check passes. A failed check aborts the release and
+# sends all traffic back to the previous version, with no human in the loop.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: demo-api
   namespace: demo-api
   labels:
     app.kubernetes.io/name: demo-api
 spec:
-  replicas: 2
+  replicas: 5
   revisionHistoryLimit: 3
   selector:
     matchLabels:
       app.kubernetes.io/name: demo-api
+  strategy:
+    canary:
+      # No service mesh: traffic splits by pod count, which the Service balances across.
+      # 5 replicas make setWeight 20 exactly one canary pod.
+      maxSurge: 1
+      maxUnavailable: 0
+      steps:
+        - setWeight: 20
+        - analysis:
+            templates:
+              - templateName: canary-error-rate
+            args:
+              - name: canary-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
+        - setWeight: 60
+        - analysis:
+            templates:
+              - templateName: canary-error-rate
+            args:
+              - name: canary-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
   template:
     metadata:
       labels:

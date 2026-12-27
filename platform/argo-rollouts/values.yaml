@@ -1,0 +1,21 @@
+# Argo Rollouts controller: runs canary releases for tenants and aborts them when a Prometheus
+# check fails (docs/decisions.md #18). Sized for kind; one replica is enough for a lab cluster.
+installCRDs: true
+keepCRDs: true
+
+controller:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  metrics:
+    enabled: true
+    # Lets Prometheus scrape rollout and analysis-run metrics (rollout_info, analysis_run_info).
+    serviceMonitor:
+      enabled: true
+
+dashboard:
+  enabled: false

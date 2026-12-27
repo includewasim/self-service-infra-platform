@@ -31,6 +31,7 @@ tests:
       - {eval_time: 30m, alertname: DemoApiErrorBudgetBurnFast, exp_alerts: []}
       - {eval_time: 8h, alertname: DemoApiErrorBudgetBurnSlow, exp_alerts: []}
       - {eval_time: 30m, alertname: DemoApiNoTraffic, exp_alerts: []}
+      - {eval_time: 30m, alertname: DemoApiClientErrorSpike, exp_alerts: []}
 
   # 20% of requests fail (40x the 0.5% budget): page within minutes.
   - name: availability outage pages
@@ -155,3 +156,42 @@ tests:
               summary: demo-api has served no requests for 10 minutes
               description: The SLO alerts are blind while there is no traffic. Check the traffic generator and the Service endpoints.
               runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md
+
+  # A bad release answering 10% of requests with 409/400: no 5xx, so the SLO stays green and
+  # must not page, but the 4xx ticket has to fire.
+  - name: 4xx spike opens a ticket without paging
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="200"}'
+        values: '0+54x60'
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="409"}'
+        values: '0+3x60'
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="400"}'
+        values: '0+3x60'
+      - series: 'http_request_duration_seconds_bucket{namespace="demo-api", path="root", status="200", le="0.25"}'
+        values: '0+54x60'
+      - series: 'http_request_duration_seconds_bucket{namespace="demo-api", path="root", status="409", le="0.25"}'
+        values: '0+3x60'
+      - series: 'http_request_duration_seconds_bucket{namespace="demo-api", path="root", status="400", le="0.25"}'
+        values: '0+3x60'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: DemoApiErrorBudgetBurnFast, exp_alerts: []}
+      - eval_time: 30m
+        alertname: DemoApiClientErrorSpike
+        exp_alerts:
+          - exp_labels: {severity: ticket, service: demo-api}
+            exp_annotations:
+              summary: More than 5% of demo-api requests are failing with 4xx
+              description: Client errors are outside the SLO, but a jump right after a deploy usually means the new version is broken. Check recent deploys.
+              runbook_url: https://github.com/includewasim/self-service-infra-platform/blob/main/docs/runbooks/demo-api.md
+
+  # 2% 4xx is normal client noise: below the 5% line, nothing fires.
+  - name: normal 4xx noise fires nothing
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="200"}'
+        values: '0+49x60'
+      - series: 'http_request_duration_seconds_count{namespace="demo-api", path="root", status="404"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - {eval_time: 30m, alertname: DemoApiClientErrorSpike, exp_alerts: []}

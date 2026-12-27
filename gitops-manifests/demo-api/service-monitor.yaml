@@ -11,6 +11,10 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: demo-api
+  # Keep the pod's Rollouts revision on every series, so a canary's errors can be told apart
+  # from the stable version's (analysis-template.yaml).
+  podTargetLabels:
+    - rollouts-pod-template-hash
   endpoints:
     - port: http-metrics
       path: /metrics
