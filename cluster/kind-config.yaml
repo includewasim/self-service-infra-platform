@@ -1,0 +1,7 @@
+# Local cluster for the platform. Created by scripts/cluster-up.sh.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: platform-dev
+nodes:
+  - role: control-plane
+  - role: worker
