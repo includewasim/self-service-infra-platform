@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Create the EKS cluster with Terraform, then install the same platform as on kind:
 #   terraform apply -> kubeconfig -> scripts/cluster-up.sh (ArgoCD, monitoring, tenants).
-# Costs money while it runs (about $0.20/hour, see docs/aws-eks.md). Tear down with scripts/eks-down.sh.
+# Costs money while it runs (about $0.20/hour, see docs/decisions.md #19). Tear down with scripts/eks-down.sh.
 #
 # Usage:
 #   AWS_ACCOUNT_ID=123456789012 scripts/eks-up.sh

@@ -206,6 +206,24 @@ This document explains *why* things were built the way they were — the alterna
 
 ---
 
+## 19. A disposable EKS cluster, built to be cheap and to leave nothing behind
+
+**Status:** written and validated (`terraform validate` in CI), not yet applied. It waits on an AWS account.
+
+**Decision:** `infra/aws-eks/` creates a VPC, EKS and one node group with plain `aws_*` resources, and `scripts/eks-up.sh` installs the same platform on it with `KUBE_CONTEXT=platform-eks scripts/cluster-up.sh`. `scripts/eks-down.sh` destroys it and then lists anything still billing in the region, failing if it finds something.
+
+**Why these choices:**
+- **No NAT gateway:** it bills more per hour than the whole node group. Nodes sit in public subnets with public IPs, and their security group allows no inbound traffic from the internet.
+- **Spot nodes by default** (two instance types, for more spot pools), with `ON_DEMAND` one variable away.
+- **No load balancers or EBS volumes:** everything is reached with `kubectl port-forward` and Prometheus keeps data on `emptyDir`, so `terraform destroy` really removes everything.
+- **The API endpoint only accepts the caller's current IP**, and access entries (not the `aws-auth` ConfigMap) make only the creator an admin.
+- **`allowed_account_ids` in the provider:** Terraform refuses to touch any account but the one passed in, so a work profile on the same laptop can't be hit by mistake.
+- **Plain resources, not the community EKS module:** every IAM role and policy is visible in about 160 lines, which is the point of a learning project. A team running many clusters would use the module.
+
+**What it cost:** local Terraform state, acceptable only because the cluster lives for one session; anything long-lived needs an S3 backend with locking. The scripts are bash and assume the AWS CLI's `aws login` profile.
+
+---
+
 ## What would change for a real production version of this
 
 Being direct about the boundary between "portfolio demonstration" and "production-ready," since that's a fair question to be asked directly:
