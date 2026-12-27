@@ -220,6 +220,22 @@ kubectl exec -n <db-name> <db-name>-postgres-0 -- \
 # (1 row)
 ```
 
+**Monitoring: the demo tenant is scraped and serving traffic:**
+```bash
+kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090:9090 &
+curl -sG localhost:9090/api/v1/query --data-urlencode 'query=up{namespace="demo-api"}'
+# one result per demo-api pod, value "1"
+curl -sG localhost:9090/api/v1/query \
+  --data-urlencode 'query=histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace="demo-api"}[5m])))'
+# p95 latency in seconds (about 0.005 on a laptop)
+```
+
+**Monitoring heals itself:**
+```bash
+kubectl -n monitoring delete deploy kube-prometheus-stack-grafana
+kubectl -n monitoring get deploy kube-prometheus-stack-grafana   # back within seconds, recreated by ArgoCD
+```
+
 **Confirm ArgoCD auto-discovered a merged tenant, no manually-written `Application`:**
 ```bash
 kubectl get applications -n argocd
